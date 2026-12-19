@@ -68,7 +68,9 @@ async function init() {
     guest = Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,"0")).join("");
     localStorage.setItem("guestWallet",guest);
   }
-  const socket = io({path:"/table",reconnection:false,autoConnect:false,auth:{guest}});
+  const socket = io(import.meta.env.VITE_SERVER_URL || undefined,
+    {path:"/table",reconnection:true,reconnectionAttempts:20,reconnectionDelay:1000,
+      reconnectionDelayMax:5000,timeout:10000,autoConnect:false,auth:{guest}});
   function send(data) {
     if (!socket.connected) return failure("無法連接遊戲伺服器");
     socket.emit("message",data);
@@ -347,11 +349,19 @@ async function init() {
     render();
   }
   socket.on("connect",()=>{
+    socket.io.reconnection(false);
     progress.value = 5;
     send({type:"inventory"});
     $("loading").hidden = true;
   });
-  socket.on("connect_error",err=>failure(`連線失敗：${err.message}`));
+  socket.on("connect_error",err=>{
+    if (socket.active) {
+      step.textContent = "伺服器正在喚醒，正在重試連線…";
+      return;
+    }
+    failure(`連線失敗：${err.message}`);
+  });
+  socket.io.on("reconnect_failed",()=>failure("無法連接遊戲伺服器，請稍後再試"));
   socket.on("disconnect",()=>failure("連線已中斷，請重新連線"));
   socket.on("message",msg=>{
     receive(msg).catch(err=>{

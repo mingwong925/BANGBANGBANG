@@ -63,7 +63,7 @@ test("four cards remain playable until end of turn; discarding does not apply a 
 
 test("guest and account join one room, receive private views, finish with NPC and retain stats",{timeout:60000},async t=>{
   const server = createServer();
-  attachGame(server,":memory:");
+  await attachGame(server,":memory:");
   server.listen(0,"127.0.0.1");
   await once(server,"listening");
   const clients = seats.slice(0,2).map(()=>io(`http://127.0.0.1:${server.address().port}`,{
@@ -125,7 +125,7 @@ test("guest and account join one room, receive private views, finish with NPC an
 
 test("random matchmaking starts early, cancels and fills seats with dressed opponents at 10s",{timeout:20000},async t=>{
     const server = createServer();
-    attachGame(server,":memory:");
+    await attachGame(server,":memory:");
     server.listen(0,"127.0.0.1");
     await once(server,"listening");
     const clients = seats.map(()=>io(`http://127.0.0.1:${server.address().port}`,{
@@ -184,12 +184,13 @@ test("different skill levels choose different cards without peeking at hidden ro
 
 test("first earns 50, second 10, third 0; purchases persist and equipment is server-owned",{timeout:10000},async t=>{
   const server = createServer();
-  attachGame(server,":memory:");
+  await attachGame(server,":memory:");
   server.listen(0,"127.0.0.1");
   await once(server,"listening");
   const connect = id=>io(`http://127.0.0.1:${server.address().port}`,{
     path:"/table",auth:{guest:String(id).repeat(48)},forceNew:true,reconnection:false
   });
+
   const clients = seats.map((_,i)=>connect(i));
   t.after(()=>{
     for (const client of clients) client.disconnect();
@@ -243,4 +244,33 @@ test("first earns 50, second 10, third 0; purchases persist and equipment is ser
   assert.deepEqual((await request(again,{type:"inventory"})).data,purchase.data);
   const lobby = await request(again,{type:"create",...seats[winner],equipped:{shirt:"denim"}});
   assert.deepEqual(lobby.members[0].equipped,{skin:"mint"});
+});
+
+test("Socket.IO accepts configured frontend origins and rejects other origins",{timeout:10000},async t=>{
+  const previous = process.env.ALLOWED_ORIGINS;
+  process.env.ALLOWED_ORIGINS = "https://game.example";
+  const server = createServer();
+  await attachGame(server,":memory:");
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const client = origin=>io(url,{
+    path:"/table",transports:["websocket"],extraHeaders:{Origin:origin},
+    forceNew:true,reconnection:false
+  });
+  const allowed = client("https://game.example");
+  const rejected = client("https://other.example");
+  t.after(async()=>{
+    allowed.disconnect();
+    rejected.disconnect();
+    await new Promise(resolve=>server.close(resolve));
+    if (previous===undefined) delete process.env.ALLOWED_ORIGINS;
+    else process.env.ALLOWED_ORIGINS = previous;
+  });
+  const connected = once(allowed,"connect");
+  const denied = once(rejected,"connect_error");
+  await connected;
+  const [failure] = await denied;
+  assert.ok(failure);
+  assert.equal(allowed.connected,true);
 });

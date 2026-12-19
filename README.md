@@ -4,6 +4,17 @@
 
 使用 Node.js 22.13 或以上版本（建議 Node 24），在專案目錄執行 `npm ci`、`npm run dev`，用支援 WebGL 2 的瀏覽器打開終端顯示的網址。`npm test` 可測試規則及多人連線。單人與多人共用 Node 遊戲伺服器，不能只部署靜態 `dist`。
 
+## 雲端部署（免費方案）
+
+前端部署至 Vercel，Socket.IO 遊戲伺服器部署至 Render Free，帳號、戰績及時裝資料使用 Neon Free PostgreSQL。Vercel 只提供前端檔案，不能取代此遊戲所需的 Node.js 遊戲伺服器。
+
+1. 在 Neon 建立 PostgreSQL 專案，複製連線字串；不要把連線字串提交到 Git。
+2. 在 Render 從此 GitHub repository 建立 Blueprint，依 `render.yaml` 建立服務，並設定 `DATABASE_URL` 為 Neon 連線字串。
+3. Render 部署完成後，複製服務網址。將 `ALLOWED_ORIGINS` 設為 Vercel 網站的完整來源，例如 `https://your-game.vercel.app`，不要加路徑或結尾斜線。
+4. 在 Vercel 匯入同一 repository，設定 `VITE_SERVER_URL` 為 Render 服務網址（例如 `https://bangbangbang-game-server.onrender.com`），再部署或重新部署前端。
+
+`/health` 是 Render 健康檢查端點。Render Free 閒置 15 分鐘會休眠，重新喚醒可能需約一分鐘；休眠或重新部署會中斷進行中的房間，但 Neon 內已保存的帳號資料不會因此消失。Neon Free 資料庫閒置時會暫停計算資源，首次查詢可能有延遲。既有本機 SQLite 資料不會自動搬到 Neon；雲端資料庫會從空資料開始。
+
 ### 主選單與連線
 
 - 「隨機對戰」優先配對同一伺服器上的真人。首位玩家開啟 10 秒倒數，後加入者共用剩餘時間，滿 3 人提前開局，逾時以 NPC 補滿並打亂座次。等待時可取消。補位角色隨機穿上衣及配飾，使用隨機暱稱及不同程度的策略，對局不標示 NPC 身分。

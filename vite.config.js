@@ -1,8 +1,8 @@
 import { defineConfig } from "vite";
 import { attachGame } from "./server.js";
 
-function setup({httpServer}) {
-  attachGame(httpServer);
+async function setup({httpServer}) {
+  await attachGame(httpServer);
 }
 
 export default defineConfig({

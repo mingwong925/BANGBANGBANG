@@ -1,9 +1,7 @@
 import { Server } from "socket.io";
-import { DatabaseSync } from "node:sqlite";
 import { randomBytes,randomInt,scrypt,timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { createDatabase } from "./database.js";
 import { Match } from "./match.js";
 import { catalog,rewards } from "./fashion.js";
 
@@ -26,23 +24,17 @@ function bot(names) {
   return {name,equipped};
 }
 
-export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite")) {
-  const db = new DatabaseSync(filename);
-  db.exec(`CREATE TABLE IF NOT EXISTS accounts (
-    email TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL,
-    games INTEGER DEFAULT 0, wins INTEGER DEFAULT 0)`);
-  db.exec(`CREATE TABLE IF NOT EXISTS wallets (
-    owner TEXT PRIMARY KEY, coins INTEGER NOT NULL DEFAULT 0 CHECK(coins>=0),
-    owned TEXT NOT NULL DEFAULT '[]', equipped TEXT NOT NULL DEFAULT '{}')`);
+export async function attachGame(server,filename) {
+  const db = await createDatabase(filename);
   const owner = c => c.email ?? c.guest;
-  function wallet(c) {
-    const row = db.prepare("SELECT coins,owned,equipped FROM wallets WHERE owner=?").get(owner(c));
+  async function wallet(c) {
+    const row = await db.getWallet(owner(c));
     return row ? {coins:row.coins,owned:JSON.parse(row.owned),equipped:JSON.parse(row.equipped)}
       : {coins:0,owned:[],equipped:{}};
   }
-  function fashion(c,{type,id}) {
+  async function fashion(c,{type,id}) {
     if (c.room) return error(c,"請先離開房間");
-    const data = wallet(c);
+    const data = await wallet(c);
     if (type==="inventory") return send(c,{type:"wallet",data});
     const item = catalog.find(entry=>entry.id===id);
     if (!item) return error(c,"找不到時裝");
@@ -55,18 +47,16 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
     } else if (!owned) return error(c,"尚未擁有這件時裝");
     if (type==="unequip") delete data.equipped[item.slot];
     else data.equipped[item.slot] = id;
-    db.prepare(`INSERT OR REPLACE INTO wallets(owner,coins,owned,equipped) VALUES(?,?,?,?)`)
-      .run(owner(c),data.coins,JSON.stringify(data.owned),JSON.stringify(data.equipped));
+    await db.saveWallet(owner(c),data);
     send(c,{type:"wallet",data,action:type});
   }
-  const stats = client => client.email ?
-    db.prepare("SELECT games,wins FROM accounts WHERE email=?").get(client.email) : null;
+  const stats = client => client.email ? db.getStats(client.email) : null;
   const attempts = new Map();
   async function account(client,{type,email,password}) {
     if (client.room || client.busy) return error(client,"請先離開房間");
     if (type==="logout") {
       client.email = null;
-      return send(client,{type:"account",email:null,wallet:wallet(client)});
+      return send(client,{type:"account",email:null,wallet:await wallet(client)});
     }
     if (typeof email!=="string" || email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
         typeof password!=="string" || password.length<8 || password.length>128)
@@ -79,15 +69,14 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
     client.busy = true;
     try {
       email = email.toLowerCase();
-      const row = db.prepare("SELECT salt,hash FROM accounts WHERE email=?").get(email);
+      const row = await db.getAccount(email);
       const salt = row?.salt ?? randomBytes(16);
       const hash = await derive(password,salt,64,{N:32768,maxmem:64*1024*1024});
       if (type==="register") {
-        const result = db.prepare("INSERT OR IGNORE INTO accounts(email,salt,hash) VALUES(?,?,?)").run(email,salt,hash);
-        if (!result.changes) return error(client,"此 Email 已註冊");
+        if (!await db.createAccount(email,salt,hash)) return error(client,"此 Email 已註冊");
       } else if (!row || !timingSafeEqual(hash,row.hash)) return error(client,"Email 或密碼錯誤");
       client.email = email;
-      send(client,{type:"account",email,stats:stats(client),wallet:wallet(client)});
+      send(client,{type:"account",email,stats:await stats(client),wallet:await wallet(client)});
     } finally {
       client.busy = false;
     }
@@ -96,6 +85,12 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
   const rooms = new Map();
   const matchWindow = 10000;
   let queue = null;
+  function advance(room) {
+    next(room).catch(err=>{
+      console.error("Game advancement failed:",err);
+      room.clients.forEach(client=>error(client,"伺服器暫時無法儲存資料，請稍後再試"));
+    });
+  }
   function matchmake(room) {
     if (room.clients.length===3 || Date.now()>=room.until) return start(room);
     for (const client of room.clients)
@@ -108,7 +103,7 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
         ready:room.clients.every(member=>!member.onResults)});
     });
   }
-  function next(room) {
+  async function next(room) {
     clearTimeout(room.timer);
     const game = room.game;
     const frame = game.frames.shift();
@@ -118,23 +113,21 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
     if (frame) {
       room.waiting = new Set(room.clients.filter(Boolean));
       room.clients.forEach((c,i)=>send(c,{type:"frame",seq,...frame[i]}));
-      room.timer = setTimeout(()=>next(room),frame[0].kind==="shoot" ? 10000 : 4200);
+      room.timer = setTimeout(()=>advance(room),frame[0].kind==="shoot" ? 10000 : 4200);
       return;
     }
     if (game.phase==="ended") {
       const winner = game.players.findIndex(p=>p.alive);
-      const save = db.prepare("UPDATE accounts SET games=games+1,wins=wins+? WHERE email=?");
-      room.accounts.forEach((email,i)=>{ if (email) save.run(Number(i===winner && !!room.clients[i]),email); });
-      const credit = db.prepare(`INSERT INTO wallets(owner,coins) VALUES(?,?)
-        ON CONFLICT(owner) DO UPDATE SET coins=coins+excluded.coins`);
-      room.clients.forEach((c,i)=>{
-        if (!c) return;
+      for (const [i,email] of room.accounts.entries())
+        if (email) await db.recordGame(email,Number(i===winner && !!room.clients[i]));
+      for (const [i,c] of room.clients.entries()) {
+        if (!c) continue;
         const place = i===winner ? 1 : game.players[i].place;
         const earned = rewards[place];
-        if (earned) credit.run(owner(c),earned);
-        send(c,{type:"state",seq,state:game.view(i),ms:game.remaining,stats:stats(c),
-          wallet:wallet(c),earned,place});
-      });
+        if (earned) await db.creditWallet(owner(c),earned);
+        send(c,{type:"state",seq,state:game.view(i),ms:game.remaining,
+          stats:await stats(c),wallet:await wallet(c),earned,place});
+      }
       room.game = null;
       room.clients = room.clients.filter(Boolean);
       for (const c of room.clients) c.onResults = true;
@@ -153,7 +146,7 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
         game.targeting = null;
       }
       game.act(action);
-      next(room);
+      advance(room);
     },cpu ? randomInt(750,2151) : game.remaining);
   }
   function start(room) {
@@ -173,7 +166,7 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
     room.levels = seats.map(()=>levels.splice(randomInt(levels.length),1)[0]);
     room.game = new Match(seats);
     room.clients.forEach((c,id)=>send(c,{type:"start",id,random:room.random}));
-    next(room);
+    advance(room);
   }
   function leave(c) {
     const room = c.room;
@@ -192,9 +185,9 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
     } else if (room===queue) matchmake(room);
     else if (!room.game) {
       if (!room.random) lobby(room);
-    } else if (room.waiting?.size===0 || (!room.waiting && room.game.current===index)) next(room);
+    } else if (room.waiting?.size===0 || (!room.waiting && room.game.current===index)) advance(room);
   }
-  function receive(c,msg) {
+  async function receive(c,msg) {
     const {type} = msg;
     if (["login","register","logout"].includes(type)) return account(c,msg);
     if (type==="leave") return leave(c);
@@ -212,7 +205,7 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
       const {name} = msg;
       if (typeof name!=="string" || !name.trim() || name.length>10) return error(c,"角色資料無效");
       let room = rooms.get(msg.code);
-      c.profile = {name:name.trim(),equipped:wallet(c).equipped};
+      c.profile = {name:name.trim(),equipped:(await wallet(c)).equipped};
       if (type==="random") {
         if (queue && Date.now()>=queue.until) start(queue);
         if (!queue) {
@@ -249,7 +242,7 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
     const game = room.game;
     if (!game || msg.seq!==room.seq) return;
     if (type==="ready") {
-      if (room.waiting?.delete(c) && !room.waiting.size) next(room);
+      if (room.waiting?.delete(c) && !room.waiting.size) advance(room);
       return;
     }
     if (room.waiting || room.clients[game.current]!==c) return;
@@ -263,14 +256,21 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
     const phase = game.phase;
     if (type!=="act" || !game.act(msg)) return error(c,"此操作無效");
     if (game.turn===turn && (game.phase===phase || game.phase==="target" || game.phase==="action")) game.remaining = remaining;
-    next(room);
+    await next(room);
   }
 
+  const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || "")
+    .split(",").map(origin=>origin.trim()).filter(Boolean));
   const sockets = new Server(server,{
     path:"/table",serveClient:false,maxHttpBufferSize:4096,destroyUpgrade:false,
+    cors:{
+      origin(origin,callback) {
+        callback(null,!origin || allowedOrigins.has(origin));
+      }
+    },
     allowRequest(req,done) {
       const {origin,host} = req.headers;
-      done(null,!origin || origin===`http://${host}` || origin===`https://${host}`);
+      done(null,!origin || origin===`http://${host}` || origin===`https://${host}` || allowedOrigins.has(origin));
     }
   });
   sockets.on("connection",c=>{
@@ -289,6 +289,6 @@ export function attachGame(server,filename=join(homedir(),".bangbangbang.sqlite"
     if (queue) clearTimeout(queue.timer);
     for (const room of rooms.values()) clearTimeout(room.timer);
     sockets.disconnectSockets(true);
-    db.close();
+    db.close().catch(err=>console.error("Database close failed:",err));
   });
 }
