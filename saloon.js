@@ -163,7 +163,7 @@ export function saloon(scene,send) {
   function page(id) {
     clearInterval(queueTimer);
     view = id;
-    roomChat(id==="lobby");
+    roomChat(false);
     const store = id==="shop" || id==="bag";
     $("balance").hidden = !store && id!=="home";
     document.querySelectorAll(".switch button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.page===id));

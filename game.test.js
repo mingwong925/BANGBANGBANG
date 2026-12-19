@@ -119,18 +119,13 @@ test("guest and account join one room, receive private views, finish with NPC an
   await joined;
   assert.equal(lobby.members.length,2);
   assert.equal(lobby.host,false);
-  const chatFromHost = once(a,"message");
-  const chatFromGuest = once(b,"message");
-  a.send({type:"chat",text:"大家好"});
-  assert.deepEqual((await chatFromHost)[0],{type:"chat",name:"A",text:"大家好"});
-  assert.deepEqual((await chatFromGuest)[0],{type:"chat",name:"A",text:"大家好"});
-  assert.deepEqual(await request(a,{type:"chat",text:"太快"}),{
-    type:"chat-error",message:"發送太快，請稍後再試"
+  assert.deepEqual(await request(a,{type:"chat",text:"等待中"}),{
+    type:"chat-error",message:"對局開始後才能聊天"
   });
   const results = clients.map((client,id)=>new Promise((resolve,reject)=>{
     function handle(msg) {
       try {
-        if (msg.type==="start") return;
+        if (msg.type==="start" || msg.type==="chat" || msg.type==="chat-error") return;
         assert.ok(msg.state.players[2].name);
         assert.ok(msg.state.players.every(p=>!("bot" in p) && !("level" in p)));
         assert.ok(msg.state.players[1-id].hand.every(card=>card===null));
@@ -145,7 +140,17 @@ test("guest and account join one room, receive private views, finish with NPC an
     }
     client.on("message",handle);
   }));
+  const starts = clients.map(client=>once(client,"message"));
   a.send({type:"start"});
+  assert.deepEqual((await Promise.all(starts)).map(([msg])=>msg.type),["start","start"]);
+  const chatFromHost = once(a,"message");
+  const chatFromGuest = once(b,"message");
+  a.send({type:"chat",text:"大家好"});
+  assert.deepEqual((await chatFromHost)[0],{type:"chat",name:"A",text:"大家好"});
+  assert.deepEqual((await chatFromGuest)[0],{type:"chat",name:"A",text:"大家好"});
+  assert.deepEqual(await request(a,{type:"chat",text:"太快"}),{
+    type:"chat-error",message:"發送太快，請稍後再試"
+  });
   const [host,guest] = await Promise.all(results);
   assert.equal(host.stats.games,1);
   for (const [i,msg] of [host,guest].entries()) {

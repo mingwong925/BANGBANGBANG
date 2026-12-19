@@ -386,8 +386,8 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
   function roomChat(client,{text}) {
     const room = client.room;
     const reject = message=>send(client,{type:"chat-error",message});
-    if (!room || !room.clients.includes(client) || (room===queue && !room.game))
-      return reject("加入遊戲房間後才能聊天");
+    if (!room || !room.clients.includes(client) || !room.game)
+      return reject("對局開始後才能聊天");
     if (typeof text!=="string") return reject("聊天訊息格式無效");
     const message = text.trim();
     if (!message) return reject("請先輸入訊息");
