@@ -2,7 +2,7 @@ import { Server } from "socket.io";
 import { createHash,randomBytes,randomInt,scrypt,timingSafeEqual } from "node:crypto";
 import { OAuth2Client } from "google-auth-library";
 import { promisify } from "node:util";
-import { createDatabase } from "./database.js";
+import { createDatabase,STARTING_COINS } from "./database.js";
 import { Match } from "./match.js";
 import { catalog,rewards } from "./fashion.js";
 import { sendPasswordResetEmail,sendVerificationEmail } from "./password-reset-email.js";
@@ -34,7 +34,7 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
   async function wallet(c) {
     const row = await db.getWallet(owner(c));
     return row ? {coins:row.coins,owned:JSON.parse(row.owned),equipped:JSON.parse(row.equipped)}
-      : {coins:0,owned:[],equipped:{}};
+      : {coins:STARTING_COINS,owned:[],equipped:{}};
   }
   async function fashion(c,{type,id}) {
     if (c.room) return error(c,"請先離開房間");
@@ -179,7 +179,9 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
           !validEmail(payload.email) || typeof payload.sub!=="string")
         return error(client,"Google 帳戶資料無效，請重試");
       const email = payload.email.toLowerCase();
-      const linkedEmail = await db.loginWithGoogle(email,payload.sub);
+      const linkedEmail = await db.loginWithGoogle(
+        email,payload.sub,randomBytes(16),randomBytes(64),Date.now()
+      );
       if (!linkedEmail) return error(client,"此 Google 帳戶無法連結，請使用原登入方式");
       client.email = linkedEmail;
       send(client,{type:"account",email:linkedEmail,stats:await stats(client),wallet:await wallet(client)});

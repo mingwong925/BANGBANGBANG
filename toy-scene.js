@@ -478,7 +478,10 @@ export async function createScene(onAssetLoaded) {
   function styleChampion(player) {
     const hat = hats[hatIndex(player)];
     hatMount.clear();
-    if (hat) hatMount.add(hat);
+    if (hat) {
+      hat.visible = true;
+      hatMount.add(hat);
+    }
     skin.color.copy(originalSkin).multiply(tintOf(player));
     champion.wear(player.equipped);
   }

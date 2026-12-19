@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Pool } from "pg";
 
+export const STARTING_COINS = 500;
+
 const sqliteSchema = `
   CREATE TABLE IF NOT EXISTS accounts (
     email TEXT PRIMARY KEY, username TEXT, salt BLOB NOT NULL, hash BLOB NOT NULL,
@@ -129,7 +131,7 @@ function createSqliteDatabase(filename) {
         throw err;
       }
     },
-    async loginWithGoogle(email,subject) {
+    async loginWithGoogle(email,subject,salt,hash,verifiedAt) {
       db.exec("BEGIN IMMEDIATE");
       try {
         const bySubject = db.prepare("SELECT email FROM google_accounts WHERE subject=?").get(subject);
@@ -137,15 +139,17 @@ function createSqliteDatabase(filename) {
           db.exec("COMMIT");
           return bySubject.email;
         }
-        const account = db.prepare("SELECT email FROM accounts WHERE email=? AND verified_at IS NOT NULL").get(email);
-        if (!account) {
-          db.exec("COMMIT");
-          return null;
-        }
         const byEmail = db.prepare("SELECT subject FROM google_accounts WHERE email=?").get(email);
         if (byEmail) {
           db.exec("COMMIT");
           return null;
+        }
+        const account = db.prepare("SELECT verified_at FROM accounts WHERE email=?").get(email);
+        if (account && account.verified_at===null) {
+          db.prepare("UPDATE accounts SET verified_at=? WHERE email=?").run(verifiedAt,email);
+        } else if (!account) {
+          db.prepare(`INSERT INTO accounts(email,username,salt,hash,verified_at)
+            VALUES(?,NULL,?,?,?)`).run(email,salt,hash,verifiedAt);
         }
         db.prepare("INSERT INTO google_accounts(email,subject) VALUES(?,?)").run(email,subject);
         db.exec("COMMIT");
@@ -192,7 +196,7 @@ function createSqliteDatabase(filename) {
     },
     async creditWallet(owner,coins) {
       db.prepare(`INSERT INTO wallets(owner,coins) VALUES(?,?)
-        ON CONFLICT(owner) DO UPDATE SET coins=coins+excluded.coins`).run(owner,coins);
+        ON CONFLICT(owner) DO UPDATE SET coins=coins+excluded.coins`).run(owner,STARTING_COINS+coins);
     },
     async close() {
       db.close();
@@ -300,7 +304,7 @@ async function createPostgresDatabase(connectionString) {
         client.release();
       }
     },
-    async loginWithGoogle(email,subject) {
+    async loginWithGoogle(email,subject,salt,hash,verifiedAt) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -311,19 +315,23 @@ async function createPostgresDatabase(connectionString) {
           await client.query("COMMIT");
           return bySubject.rows[0].email;
         }
-        const account = await client.query(
-          "SELECT email FROM accounts WHERE email=$1 AND verified_at IS NOT NULL FOR UPDATE",[email]
-        );
-        if (!account.rows[0]) {
-          await client.query("ROLLBACK");
-          return null;
-        }
         const byEmail = await client.query(
           "SELECT subject FROM google_accounts WHERE email=$1 FOR UPDATE",[email]
         );
         if (byEmail.rows[0]) {
           await client.query("ROLLBACK");
           return null;
+        }
+        const account = await client.query(
+          "SELECT verified_at FROM accounts WHERE email=$1 FOR UPDATE",[email]
+        );
+        if (account.rows[0]?.verified_at===null) {
+          await client.query("UPDATE accounts SET verified_at=$2 WHERE email=$1",[email,verifiedAt]);
+        } else if (!account.rows[0]) {
+          await client.query(
+            "INSERT INTO accounts(email,username,salt,hash,verified_at) VALUES($1,NULL,$2,$3,$4)",
+            [email,salt,hash,verifiedAt]
+          );
         }
         await client.query("INSERT INTO google_accounts(email,subject) VALUES($1,$2)",[email,subject]);
         await client.query("COMMIT");
@@ -382,7 +390,8 @@ async function createPostgresDatabase(connectionString) {
     },
     async creditWallet(owner,coins) {
       await pool.query(`INSERT INTO wallets(owner,coins) VALUES($1,$2)
-        ON CONFLICT(owner) DO UPDATE SET coins=wallets.coins+EXCLUDED.coins`,[owner,coins]);
+        ON CONFLICT(owner) DO UPDATE SET coins=wallets.coins+EXCLUDED.coins`,
+      [owner,STARTING_COINS+coins]);
     },
     async close() {
       await pool.end();

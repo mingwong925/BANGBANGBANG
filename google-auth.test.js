@@ -6,48 +6,51 @@ import { io } from "socket.io-client";
 import { createDatabase } from "./database.js";
 import { attachGame } from "./server.js";
 
-test("Google identities link verified accounts without replacing credentials or creating accounts",async t=>{
+test("Google identities create accounts or link verified accounts without replacing credentials",async t=>{
   const db = await createDatabase(":memory:");
   t.after(()=>db.close());
   const email = "cowboy@example.invalid";
   const originalSalt = Buffer.alloc(16,1);
   const originalHash = Buffer.alloc(64,2);
-  await db.createAccount(email,originalSalt,originalHash);
-  assert.equal(await db.loginWithGoogle(email,"google-subject"),email);
-  const account = await db.getAccount(email);
-  assert.deepEqual([...account.salt],[...originalSalt]);
-  assert.deepEqual([...account.hash],[...originalHash]);
-  assert.equal(await db.loginWithGoogle("changed@example.invalid","google-subject"),
-    email);
-  assert.equal(await db.loginWithGoogle(email,"different-subject"),null);
-  assert.equal(await db.loginWithGoogle("new@example.invalid","new-subject"),null);
-  assert.equal(await db.getAccount("new@example.invalid"),undefined);
+  const now = 1000;
+  assert.equal(await db.loginWithGoogle(email,"google-subject",originalSalt,originalHash,now),email);
+  const created = await db.getAccountByLogin(email);
+  assert.deepEqual([...created.salt],[...originalSalt]);
+  assert.deepEqual([...created.hash],[...originalHash]);
+  assert.equal(created.verified_at,now);
+  assert.equal(await db.loginWithGoogle("changed@example.invalid","google-subject",
+    Buffer.alloc(16,3),Buffer.alloc(64,4),now+1),email);
+
+  const linkedEmail = "legacy@example.invalid";
+  await db.createAccount(linkedEmail,originalSalt,originalHash);
+  assert.equal(await db.loginWithGoogle(linkedEmail,"legacy-google-subject",
+    Buffer.alloc(16,3),Buffer.alloc(64,4),now+2),linkedEmail);
+  const linked = await db.getAccount(linkedEmail);
+  assert.deepEqual([...linked.salt],[...originalSalt]);
+  assert.deepEqual([...linked.hash],[...originalHash]);
+
+  assert.equal(await db.loginWithGoogle(linkedEmail,"different-subject",
+    Buffer.alloc(16,3),Buffer.alloc(64,4),now+3),null);
+  assert.equal(await db.loginWithGoogle("new@example.invalid","new-subject",
+    Buffer.alloc(16,3),Buffer.alloc(64,4),now+4),"new@example.invalid");
 });
 
-test("Google socket login requires a fresh nonce and verified email",{timeout:30000},async t=>{
+test("Google socket sign-in creates accounts without email delivery and requires fresh verified nonces",{timeout:30000},async t=>{
   const keys = ["GOOGLE_CLIENT_ID","ALLOWED_ORIGINS","PUBLIC_APP_URL","RESEND_API_KEY","AUTH_EMAIL_FROM"];
   const previousEnv = Object.fromEntries(keys.map(key=>[key,process.env[key]]));
   Object.assign(process.env,{
     GOOGLE_CLIENT_ID:"test-google-client-id",
     ALLOWED_ORIGINS:"https://game.example",
-    PUBLIC_APP_URL:"https://game.example",
-    RESEND_API_KEY:"test-api-key",
-    AUTH_EMAIL_FROM:"BANG! BANG! BANG! <reset@example.com>"
+    PUBLIC_APP_URL:"https://game.example"
   });
+  delete process.env.RESEND_API_KEY;
+  delete process.env.AUTH_EMAIL_FROM;
   t.after(()=>{
     for (const [key,value] of Object.entries(previousEnv)) {
       if (value===undefined) delete process.env[key];
       else process.env[key]=value;
     }
   });
-  const originalFetch = globalThis.fetch;
-  let verificationEmail;
-  globalThis.fetch = async (url,options)=>{
-    verificationEmail=JSON.parse(options.body);
-    return new Response(null,{status:200});
-  };
-  t.after(()=>{ globalThis.fetch=originalFetch; });
-
   const payload = {
     email:"google-user@example.invalid",
     email_verified:true,
@@ -89,34 +92,19 @@ test("Google socket login requires a fresh nonce and verified email",{timeout:30
     client.on("message",handle);
     client.send(data);
   });
-  const email = payload.email;
-  const password = "original-test-password";
-  assert.equal((await request({
-    type:"register",username:"google_user",email,password
-  },"registration-pending")).type,"registration-pending");
-  const verificationToken=verificationEmail.text.match(
-    /https:\/\/game\.example\/#verify=([A-Za-z0-9_-]{43})/
-  )[1];
-  const pendingNonce = (await request({type:"google-nonce-request"},"google-nonce")).nonce;
-  payload.nonce = pendingNonce;
-  assert.match((await request({
-    type:"google-login",nonce:pendingNonce,credential:"test-id-token"
-  },"error")).message,/無法連結/);
-  assert.equal((await request({
-    type:"verify-email",token:verificationToken
-  },"email-verified")).type,"email-verified");
+
   const nonce = (await request({type:"google-nonce-request"},"google-nonce")).nonce;
   payload.nonce = nonce;
-  assert.equal((await request({
+  const account = await request({
     type:"google-login",nonce,credential:"test-id-token"
-  },"account")).email,email);
-  assert.equal((await request({
-    type:"login",identifier:"google_user",password
-  },"account")).email,email);
+  },"account");
+  assert.equal(account.email,payload.email);
+  assert.deepEqual(account.stats,{games:0,wins:0});
+  assert.ok(account.wallet);
+
   assert.match((await request({
     type:"google-login",nonce,credential:"test-id-token"
   },"error")).message,/已失效/);
-
   const nextNonce = (await request({type:"google-nonce-request"},"google-nonce")).nonce;
   payload.nonce = nextNonce;
   payload.email_verified = false;

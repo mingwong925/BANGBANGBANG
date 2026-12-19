@@ -157,19 +157,21 @@ export function saloon(scene,send) {
     $("saloon").scrollTop = 0;
     $("notice").textContent = "";
     $("identity").textContent = `${profile.name} · ${account ? "已登入" : "訪客登入"}`;
-    $("account-note").textContent = account ? account.email : "免登入也可遊玩。登入後戰績儲存於此伺服器。";
-    $("credentials").hidden = !!account || authMode!=="login";
-    $("registration").hidden = !!account || authMode!=="register";
-    $("google-signin").hidden = !googleClientId || !!account || authMode!=="login";
-    $("register-toggle").hidden = !!account || authMode!=="login";
-    $("resend-verification").hidden = !!account || authMode!=="login";
-    $("forgot-password").hidden = !!account || authMode!=="login";
-    $("verification-email-request").hidden = authMode!=="verification-request";
-    $("password-reset-request").hidden = authMode!=="reset-request";
-    $("password-reset-complete").hidden = authMode!=="reset-complete";
-    $("auth-status").hidden = authMode!=="verify-email";
+    $("account-note").textContent = account ? account.email :
+      googleClientId ? "使用 Google 登入；首次登入會自動建立帳號，不需確認信。" :
+        "Google 登入尚未設定，暫時無法建立或登入帳號。";
+    $("credentials").hidden = true;
+    $("registration").hidden = true;
+    $("google-signin").hidden = !googleClientId || !!account;
+    $("register-toggle").hidden = true;
+    $("resend-verification").hidden = true;
+    $("forgot-password").hidden = true;
+    $("verification-email-request").hidden = true;
+    $("password-reset-request").hidden = true;
+    $("password-reset-complete").hidden = true;
+    $("auth-status").hidden = true;
     $("auth-status").textContent = authMode==="verify-email" ? "正在確認 Email..." : "";
-    $("verify-back").hidden = authMode!=="verify-email";
+    $("verify-back").hidden = true;
     $("logout").hidden = !account;
     $("login-password").value = "";
     $("register-password").value = "";
@@ -178,7 +180,7 @@ export function saloon(scene,send) {
     const {games,wins} = account?.stats ?? guest;
     $("record-scope").textContent = account ? account.email : "訪客 · 只計算此瀏覽器完成的對局";
     $("totals").textContent = `${games} 局　${wins} 勝　勝率 ${games ? Math.round(wins/games*100) : 0}%`;
-    if (id==="account" && !account && authMode==="login" && googleClientId)
+    if (id==="account" && !account && googleClientId)
       send({type:"google-nonce-request"});
     if (store) {
       slot = "all";
@@ -356,8 +358,7 @@ export function saloon(scene,send) {
       $("seats").replaceChildren(...[0,1,2].map(i=>{
         const li = document.createElement("li");
         const member = msg.members[i];
-        const hatName = catalog.find(item=>item.id===member?.equipped.hat)?.name ?? "西部帽";
-        li.textContent = member ? `${i===0 ? "★ 房主" : "玩家"}　${member.name}　${hatName}` : "空位 · 等待好友";
+        li.textContent = member ? `${i===0 ? "★ 房主" : "玩家"}　${member.name}` : "空位 · 等待好友";
         return li;
       }));
       $("begin").disabled = !msg.host || !msg.ready;

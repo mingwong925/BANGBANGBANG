@@ -143,7 +143,7 @@ test("guest and account join one room, receive private views, finish with NPC an
   for (const [i,msg] of [host,guest].entries()) {
     const player = msg.state.players[i];
     assert.equal(msg.place,player.alive ? 1 : player.place);
-    assert.equal(msg.wallet.coins,[50,10,0][msg.place-1]);
+    assert.equal(msg.wallet.coins,[550,510,500][msg.place-1]);
   }
   assert.equal(guest.stats,null);
   assert.equal(host.state.turn,guest.state.turn);
@@ -233,6 +233,8 @@ test("first earns 50, second 10, third 0; purchases persist and equipment is ser
     client.send(data);
     return (await response)[0];
   };
+  const initialWallets = await Promise.all(clients.map(client=>request(client,{type:"inventory"})));
+  assert.deepEqual(initialWallets.map(msg=>msg.data.coins),[500,500,500]);
   const host = clients[0];
   const {code,members} = await request(host,{type:"create",...seats[0],hat:1,tint:2,equipped:{skin:"mint"}});
   assert.deepEqual(members[0],{name:"A",equipped:{}});
@@ -260,14 +262,13 @@ test("first earns 50, second 10, third 0; purchases persist and equipment is ser
   assert.equal(final[winner].earned,50);
   const ranked = [...final].sort((a,b)=>a.place-b.place);
   assert.deepEqual(ranked.map(msg=>msg.earned),[50,10,0]);
-  assert.deepEqual(ranked.map(msg=>msg.wallet.coins),[50,10,0]);
+  assert.deepEqual(ranked.map(msg=>msg.wallet.coins),[550,510,500]);
   clients.forEach(c=>c.send({type:"leave"}));
   const c = clients[winner];
-  assert.equal((await request(c,{type:"buy",id:"denim"})).type,"error");
   const purchase = await request(c,{type:"buy",id:"mint"});
-  assert.deepEqual(purchase.data,{coins:20,owned:["mint"],equipped:{skin:"mint"}});
+  assert.deepEqual(purchase.data,{coins:520,owned:["mint"],equipped:{skin:"mint"}});
   assert.equal((await request(c,{type:"buy",id:"mint"})).type,"error");
-  assert.deepEqual((await request(c,{type:"unequip",id:"mint"})).data,{coins:20,owned:["mint"],equipped:{}});
+  assert.deepEqual((await request(c,{type:"unequip",id:"mint"})).data,{coins:520,owned:["mint"],equipped:{}});
   assert.deepEqual((await request(c,{type:"equip",id:"mint"})).data,purchase.data);
   assert.equal((await request(c,{type:"equip",id:"honey"})).type,"error");
   c.disconnect();
