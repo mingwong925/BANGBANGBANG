@@ -111,6 +111,9 @@ li {margin:.7em 0}
   .player-card {font-size:10px}
   #hand {height:23%;bottom:6%}
 }
+@media(pointer:coarse){
+  input:not([type=checkbox]):not([type=range]),.panel select,textarea {font-size:16px}
+}
 .outside #table-ui,body:not(.outside) #saloon,#exit-result,#summary,.gentle #victory i {display:none}
 #saloon {position:fixed;inset:0;display:grid;place-items:center;overflow:auto;text-align:center;background:linear-gradient(#12527944,transparent 32%,transparent 70%,#68271666)}
 .mast {position:absolute;top:3%;left:0;width:100%;color:#ffe7ad;text-shadow:0 3px 0 #63280e,0 5px 10px #230f18}
