@@ -119,6 +119,14 @@ test("guest and account join one room, receive private views, finish with NPC an
   await joined;
   assert.equal(lobby.members.length,2);
   assert.equal(lobby.host,false);
+  const chatFromHost = once(a,"message");
+  const chatFromGuest = once(b,"message");
+  a.send({type:"chat",text:"大家好"});
+  assert.deepEqual((await chatFromHost)[0],{type:"chat",name:"A",text:"大家好"});
+  assert.deepEqual((await chatFromGuest)[0],{type:"chat",name:"A",text:"大家好"});
+  assert.deepEqual(await request(a,{type:"chat",text:"太快"}),{
+    type:"chat-error",message:"發送太快，請稍後再試"
+  });
   const results = clients.map((client,id)=>new Promise((resolve,reject)=>{
     function handle(msg) {
       try {
@@ -214,6 +222,11 @@ test("different skill levels choose different cards without peeking at hidden ro
     assert.equal(game.botAction(2).index,1);
   });
 
+  test("every fashion item costs at least 300 coins",()=>{
+    assert.ok(catalog.length>0);
+    assert.ok(catalog.every(item=>item.price>=300));
+  });
+
 test("first earns 50, second 10, third 0; purchases persist and equipment is server-owned",{timeout:10000},async t=>{
   const server = createServer();
   await attachGame(server,":memory:");
@@ -266,9 +279,9 @@ test("first earns 50, second 10, third 0; purchases persist and equipment is ser
   clients.forEach(c=>c.send({type:"leave"}));
   const c = clients[winner];
   const purchase = await request(c,{type:"buy",id:"mint"});
-  assert.deepEqual(purchase.data,{coins:520,owned:["mint"],equipped:{skin:"mint"}});
+  assert.deepEqual(purchase.data,{coins:250,owned:["mint"],equipped:{skin:"mint"}});
   assert.equal((await request(c,{type:"buy",id:"mint"})).type,"error");
-  assert.deepEqual((await request(c,{type:"unequip",id:"mint"})).data,{coins:520,owned:["mint"],equipped:{}});
+  assert.deepEqual((await request(c,{type:"unequip",id:"mint"})).data,{coins:250,owned:["mint"],equipped:{}});
   assert.deepEqual((await request(c,{type:"equip",id:"mint"})).data,purchase.data);
   assert.equal((await request(c,{type:"equip",id:"honey"})).type,"error");
   c.disconnect();

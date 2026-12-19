@@ -383,6 +383,22 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
         ready:room.clients.every(member=>!member.onResults)});
     });
   }
+  function roomChat(client,{text}) {
+    const room = client.room;
+    const reject = message=>send(client,{type:"chat-error",message});
+    if (!room || !room.clients.includes(client) || (room===queue && !room.game))
+      return reject("加入遊戲房間後才能聊天");
+    if (typeof text!=="string") return reject("聊天訊息格式無效");
+    const message = text.trim();
+    if (!message) return reject("請先輸入訊息");
+    if (message.length>160) return reject("訊息最多 160 個字");
+    const now = Date.now();
+    if (now-(client.lastChatAt ?? 0)<1000) return reject("發送太快，請稍後再試");
+    if (typeof client.profile?.name!=="string") return reject("角色資料無效，無法發送訊息");
+    client.lastChatAt = now;
+    const packet = {type:"chat",name:client.profile.name,text:message};
+    room.clients.forEach(member=>{ if (member) send(member,packet); });
+  }
   async function next(room) {
     clearTimeout(room.timer);
     const game = room.game;
@@ -526,6 +542,7 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
     }
     const room = c.room;
     if (!room) return error(c,"請先加入房間");
+    if (type==="chat") return roomChat(c,msg);
     if (type==="start" && !room.random && !room.game && room.clients[0]===c && room.clients.every(p=>!p.onResults)) return start(room);
     if (type==="lobby" && !room.random && !room.game) {
       c.onResults = false;

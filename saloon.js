@@ -146,9 +146,24 @@ export function saloon(scene,send) {
     settings();
   };
   settings();
+  let roomChatOpen = false;
+  function roomChat(active) {
+    if (active && !roomChatOpen) {
+      $("chat-messages").replaceChildren();
+      $("chat-toasts").replaceChildren();
+    }
+    roomChatOpen = active;
+    $("room-chat").hidden = !active;
+    if (!active) {
+      $("chat-panel").hidden = true;
+      $("chat-toggle").setAttribute("aria-expanded","false");
+      $("chat-toasts").replaceChildren();
+    }
+  }
   function page(id) {
     clearInterval(queueTimer);
     view = id;
+    roomChat(id==="lobby");
     const store = id==="shop" || id==="bag";
     $("balance").hidden = !store && id!=="home";
     document.querySelectorAll(".switch button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.page===id));
@@ -293,7 +308,7 @@ export function saloon(scene,send) {
   if (resetToken) notify("請設定新密碼");
   if (emailVerificationToken) notify("正在確認 Email...");
   return {
-    page,notify,
+    page,notify,roomChat,
     queue({ms,count}) {
       page("queue");
       const end = performance.now()+ms;

@@ -158,6 +158,23 @@
     <form method="dialog"><button>取消</button><button class="gold" id="use">使用</button></form>
   </dialog>
   </div>
+  <section id="room-chat" hidden aria-label="房間聊天">
+    <button id="chat-toggle" class="pill" type="button" aria-label="開啟房間聊天" title="房間聊天" aria-expanded="false" aria-controls="chat-panel">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+        <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"></path>
+      </svg>
+    </button>
+    <div id="chat-panel" hidden>
+      <div class="chat-head"><strong>房間聊天</strong><button id="chat-close" type="button" aria-label="關閉聊天">×</button></div>
+      <ol id="chat-messages"></ol>
+      <form id="chat-form" autocomplete="off">
+        <input id="chat-input" maxlength="160" placeholder="輸入訊息…" aria-label="聊天訊息">
+        <button class="gold" type="submit">送出</button>
+      </form>
+    </div>
+    <div id="chat-toasts" aria-live="polite" aria-relevant="additions"></div>
+  </section>
   <div id="loading" role="status">
     <div class="loading-west">
       <small>★　荒 野 牌 局　★</small>

@@ -134,7 +134,7 @@ test("Google socket sign-in creates accounts without email delivery and requires
   assert.deepEqual((await request({type:"inventory"},"wallet")).data,
     {coins:500,owned:[],equipped:{}});
   assert.deepEqual((await request({type:"buy",id:"mint"},"wallet")).data,
-    {coins:470,owned:["mint"],equipped:{skin:"mint"}});
+    {coins:200,owned:["mint"],equipped:{skin:"mint"}});
   const nonce = (await request({type:"google-nonce-request"},"google-nonce")).nonce;
   payload.nonce = nonce;
   const account = await request({
@@ -144,7 +144,7 @@ test("Google socket sign-in creates accounts without email delivery and requires
   assert.equal(account.email,payload.email);
   assert.equal(account.displayName,"Ming");
   assert.deepEqual(account.stats,{games:3,wins:2});
-  assert.deepEqual(account.wallet,{coins:470,owned:["mint"],equipped:{skin:"mint"}});
+  assert.deepEqual(account.wallet,{coins:200,owned:["mint"],equipped:{skin:"mint"}});
   assert.match(account.guestKey,/^[0-9a-f]{48}$/);
   assert.notEqual(account.guestKey,guestKey);
   assert.equal(account.guestDataMerged,true);

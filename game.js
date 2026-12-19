@@ -77,6 +77,50 @@ async function init() {
     socket.emit("message",data);
   }
   const menu = saloon(scene,send);
+  const mobileChat = ()=>window.matchMedia("(max-width:700px), (pointer:coarse)").matches;
+  function setChatOpen(open) {
+    $("chat-panel").hidden = !open;
+    $("chat-toggle").setAttribute("aria-expanded",String(open));
+    if (open && mobileChat()) $("chat-input").focus();
+  }
+  $("chat-toggle").onclick = ()=>{
+    setChatOpen($("chat-panel").hidden);
+  };
+  $("chat-close").onclick = ()=>setChatOpen(false);
+  $("chat-form").onsubmit = event=>{
+    event.preventDefault();
+    const input = $("chat-input");
+    const text = input.value.trim();
+    if (!text) return;
+    send({type:"chat",text});
+    input.value = "";
+    if (mobileChat()) setChatOpen(false);
+  };
+  function addChat(name,text,system=false) {
+    const list = $("chat-messages");
+    const item = document.createElement("li");
+    const bubble = document.createElement("div");
+    bubble.className = system ? "chat-toast chat-system" : "chat-toast";
+    if (system) {
+      item.className = "chat-system";
+      item.textContent = text;
+      bubble.textContent = text;
+    } else {
+      const sender = document.createElement("strong");
+      sender.textContent = `${name}: `;
+      item.append(sender,document.createTextNode(text));
+      const bubbleSender = document.createElement("strong");
+      bubbleSender.textContent = `${name}: `;
+      bubble.append(bubbleSender,document.createTextNode(text));
+    }
+    list.append(item);
+    if (list.children.length>60) list.firstElementChild.remove();
+    list.scrollTop = list.scrollHeight;
+    const toasts = $("chat-toasts");
+    toasts.append(bubble);
+    while (toasts.children.length>3) toasts.firstElementChild.remove();
+    window.setTimeout(()=>bubble.remove(),9000);
+  }
   let state,seat,seq,timer,deadline;
   let randomMatch = false,playing = false,epoch = 0;
   const local = id => (id-seat+3)%3;
@@ -310,6 +354,8 @@ async function init() {
       else { render(); $("status").textContent = msg.message; }
       return;
     }
+    if (msg.type==="chat") return addChat(msg.name,msg.text);
+    if (msg.type==="chat-error") return addChat("系統",msg.message,true);
     if (msg.type==="account") {
       if (msg.email && typeof msg.guestKey==="string" && /^[0-9a-f]{48}$/.test(msg.guestKey)) {
         guest = msg.guestKey;
@@ -336,6 +382,7 @@ async function init() {
       reset();
       seat = msg.id;
       menu.stopQueue();
+      menu.roomChat(true);
       randomMatch = msg.random;
       playing = true;
       return;

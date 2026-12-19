@@ -1,5 +1,6 @@
 export const rewards = {1:50,2:10,3:0};
 export const categories = {hat:"帽子",scarf:"頸巾",glasses:"眼鏡",shirt:"衣服",skin:"膚色"};
+const minPrice = 300;
 export const catalog = [
   {id:"midnight",slot:"hat",name:"午夜警長",color:"#344365",price:60,model:1},
   {id:"sunset",slot:"hat",name:"紅岩騎士",color:"#bb4532",price:90,model:2},
@@ -32,4 +33,4 @@ export const catalog = [
   {id:"sunny",slot:"skin",name:"奶油黃",color:"#ffdc79",price:30},
   {id:"sky",slot:"skin",name:"晴空藍",color:"#83bafa",price:30},
   {id:"cocoa",slot:"skin",name:"可可",color:"#bd8362",price:30}
-];
+].map(item=>({...item,price:Math.max(minPrice,item.price)}));
