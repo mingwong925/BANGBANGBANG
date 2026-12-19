@@ -20,6 +20,7 @@ canvas {transition:filter .28s}
 @keyframes badge-turn {to {transform:rotate(360deg)}}
 #load-progress {width:min(68vw,350px);height:.8em;accent-color:#ffbf45}
 #load-step {color:#ffedd1;letter-spacing:.06em}
+#server-wake-note {max-width:36em;margin:0;color:#ffedd1;line-height:1.55}
 [hidden] {display:none!important}
 button {border:none;background:#513435;color:inherit;font:inherit;cursor:pointer;border-radius:3em;padding:.7em 1.2em;touch-action:manipulation}
 button:disabled {cursor:default}

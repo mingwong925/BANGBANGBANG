@@ -57,6 +57,7 @@ function confetti() {
 async function init() {
   const progress = $("load-progress");
   const step = $("load-step");
+  const wakeNote = $("server-wake-note");
   const scene = await createScene(()=>{
     progress.value++;
     step.textContent = progress.value===3 ? "正在佈置牌桌…" : `載入場景與角色　${progress.value} / 3`;
@@ -356,6 +357,7 @@ async function init() {
   }
   socket.on("connect",()=>{
     socket.io.reconnection(false);
+    wakeNote.hidden = true;
     progress.value = 5;
     send({type:"inventory"});
     menu.verifyEmailIfPending();
@@ -364,6 +366,7 @@ async function init() {
   socket.on("connect_error",err=>{
     if (socket.active) {
       step.textContent = "伺服器正在喚醒，正在重試連線…";
+      wakeNote.hidden = false;
       return;
     }
     failure(`連線失敗：${err.message}`);
