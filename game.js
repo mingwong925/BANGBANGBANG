@@ -310,7 +310,15 @@ async function init() {
       else { render(); $("status").textContent = msg.message; }
       return;
     }
-    if (msg.type==="account") return menu.account(msg);
+    if (msg.type==="account") {
+      if (msg.email && typeof msg.guestKey==="string" && /^[0-9a-f]{48}$/.test(msg.guestKey)) {
+        guest = msg.guestKey;
+        localStorage.setItem("guestWallet",guest);
+        socket.auth.guest = guest;
+      }
+      return menu.account(msg);
+    }
+    if (msg.type==="profile") return menu.profile(msg);
     if (msg.type==="google-nonce") return menu.googleNonce(msg);
     if (msg.type==="registration-pending") return menu.registrationPending();
     if (msg.type==="verification-email-requested") return menu.verificationRequested();

@@ -347,7 +347,7 @@ export async function createScene(onAssetLoaded) {
   }
   function hatIndex(player) {
     const index = premium.findIndex(item=>item.id===player.equipped?.hat);
-    return index<0 ? 1 : 3+index;
+    return index<0 ? 0 : 3+index;
   }
   const skin = champion.root.getObjectByProperty("isSkinnedMesh",true).material;
   const originalSkin = skin.color.clone();

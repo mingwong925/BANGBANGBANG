@@ -194,13 +194,20 @@ export function saloon(scene,send) {
   $("save-look").onclick = ()=>{
     const name = $("nickname").value.trim();
     if (!name) return notify("請輸入暱稱");
+    if (account) {
+      send({type:"profile-update",name});
+      return;
+    }
     profile.name = name;
     localStorage.setItem("cowboy",JSON.stringify(profile));
     page("home");
   };
   $("credentials").onsubmit = e=>{
     e.preventDefault();
-    send({type:"login",identifier:$("login-identifier").value.trim(),password:$("login-password").value});
+    send({
+      type:"login",identifier:$("login-identifier").value.trim(),password:$("login-password").value,
+      guestStats:{games:guest.games,wins:guest.wins},displayName:profile.name
+    });
     $("login-password").value = "";
   };
   $("registration").onsubmit = e=>{
@@ -305,8 +312,23 @@ export function saloon(scene,send) {
     account(msg) {
       updateWallet(msg.wallet);
       account = msg.email ? msg : null;
+      if (account && typeof msg.displayName==="string") {
+        profile.name = msg.displayName;
+        localStorage.setItem("cowboy",JSON.stringify(profile));
+      }
+      if (account && msg.guestKey) {
+        guest.games = 0;
+        guest.wins = 0;
+        localStorage.setItem("guestStats",JSON.stringify(guest));
+      }
       page("home");
-      notify(account ? "已登入" : "已登出");
+      notify(account ? msg.guestDataMerged ? "已登入，訪客資料已合併" : "已登入" : "已登出");
+    },
+    profile({name}) {
+      profile.name = name;
+      localStorage.setItem("cowboy",JSON.stringify(profile));
+      page("home");
+      notify("暱稱已同步至帳號");
     },
     googleNonce({nonce}) {
       const identity = window.google?.accounts?.id;
@@ -319,7 +341,10 @@ export function saloon(scene,send) {
         callback(response) {
           if (!response.credential) return notify("Google 登入未完成，請重試。");
           button.replaceChildren();
-          send({type:"google-login",nonce,credential:response.credential});
+          send({
+            type:"google-login",nonce,credential:response.credential,
+            guestStats:{games:guest.games,wins:guest.wins},displayName:profile.name
+          });
         }
       });
       identity.renderButton(button,{type:"standard",theme:"outline",size:"large",shape:"pill",locale:"zh-TW"});

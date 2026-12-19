@@ -9,11 +9,14 @@ const sqliteSchema = `
   CREATE TABLE IF NOT EXISTS accounts (
     email TEXT PRIMARY KEY, username TEXT, salt BLOB NOT NULL, hash BLOB NOT NULL,
     games INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0,
-    verified_at INTEGER
+    verified_at INTEGER, display_name TEXT
   );
   CREATE TABLE IF NOT EXISTS wallets (
     owner TEXT PRIMARY KEY, coins INTEGER NOT NULL DEFAULT 0 CHECK(coins>=0),
     owned TEXT NOT NULL DEFAULT '[]', equipped TEXT NOT NULL DEFAULT '{}'
+  );
+  CREATE TABLE IF NOT EXISTS guest_migrations (
+    guest_owner TEXT PRIMARY KEY, account_email TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS password_resets (
     email TEXT PRIMARY KEY, token_hash BLOB NOT NULL,
@@ -32,11 +35,14 @@ const postgresSchema = `
   CREATE TABLE IF NOT EXISTS accounts (
     email TEXT PRIMARY KEY, username TEXT, salt BYTEA NOT NULL, hash BYTEA NOT NULL,
     games INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0,
-    verified_at BIGINT
+    verified_at BIGINT, display_name TEXT
   );
   CREATE TABLE IF NOT EXISTS wallets (
     owner TEXT PRIMARY KEY, coins INTEGER NOT NULL DEFAULT 0 CHECK(coins>=0),
     owned TEXT NOT NULL DEFAULT '[]', equipped TEXT NOT NULL DEFAULT '{}'
+  );
+  CREATE TABLE IF NOT EXISTS guest_migrations (
+    guest_owner TEXT PRIMARY KEY, account_email TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS password_resets (
     email TEXT PRIMARY KEY, token_hash BYTEA NOT NULL,
@@ -51,6 +57,19 @@ const postgresSchema = `
   );
 `;
 
+function mergeWallets(guest,account) {
+  const guestOwned = JSON.parse(guest.owned);
+  const accountOwned = account ? JSON.parse(account.owned) : [];
+  return {
+    coins:account ? account.coins+guest.coins : guest.coins,
+    owned:[...new Set([...accountOwned,...guestOwned])],
+    equipped:{
+      ...JSON.parse(guest.equipped),
+      ...(account ? JSON.parse(account.equipped) : {})
+    }
+  };
+}
+
 function createSqliteDatabase(filename) {
   const db = new DatabaseSync(filename);
   db.exec(sqliteSchema);
@@ -60,6 +79,7 @@ function createSqliteDatabase(filename) {
     db.exec("ALTER TABLE accounts ADD COLUMN verified_at INTEGER");
     db.exec("UPDATE accounts SET verified_at=0 WHERE verified_at IS NULL");
   }
+  if (!accountColumns.has("display_name")) db.exec("ALTER TABLE accounts ADD COLUMN display_name TEXT");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_unique ON accounts(lower(username)) WHERE username IS NOT NULL");
   return {
     async getWallet(owner) {
@@ -69,6 +89,33 @@ function createSqliteDatabase(filename) {
       db.prepare(`INSERT INTO wallets(owner,coins,owned,equipped) VALUES(?,?,?,?)
         ON CONFLICT(owner) DO UPDATE SET coins=excluded.coins,owned=excluded.owned,equipped=excluded.equipped`)
         .run(owner,coins,JSON.stringify(owned),JSON.stringify(equipped));
+    },
+    async mergeGuestData(guestOwner,email,{games,wins}) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const claimed = db.prepare(`INSERT OR IGNORE INTO guest_migrations(guest_owner,account_email)
+          VALUES(?,?)`).run(guestOwner,email);
+        if (!claimed.changes) {
+          db.exec("COMMIT");
+          return false;
+        }
+        const guestWallet = db.prepare("SELECT coins,owned,equipped FROM wallets WHERE owner=?").get(guestOwner);
+        if (guestWallet) {
+          const accountWallet = db.prepare("SELECT coins,owned,equipped FROM wallets WHERE owner=?").get(email);
+          const merged = mergeWallets(guestWallet,accountWallet);
+          db.prepare(`INSERT INTO wallets(owner,coins,owned,equipped) VALUES(?,?,?,?)
+            ON CONFLICT(owner) DO UPDATE SET coins=excluded.coins,owned=excluded.owned,equipped=excluded.equipped`)
+            .run(email,merged.coins,JSON.stringify(merged.owned),JSON.stringify(merged.equipped));
+        }
+        const updated = db.prepare("UPDATE accounts SET games=games+?,wins=wins+? WHERE email=?")
+          .run(games,wins,email);
+        if (!updated.changes) throw new Error("Cannot merge guest data into a missing account");
+        db.exec("COMMIT");
+        return true;
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
     },
     async getAccount(email) {
       return db.prepare("SELECT salt,hash FROM accounts WHERE email=?").get(email);
@@ -191,6 +238,12 @@ function createSqliteDatabase(filename) {
     async getStats(email) {
       return db.prepare("SELECT games,wins FROM accounts WHERE email=?").get(email) ?? null;
     },
+    async getDisplayName(email) {
+      return db.prepare("SELECT display_name FROM accounts WHERE email=?").get(email)?.display_name ?? null;
+    },
+    async saveDisplayName(email,name) {
+      return db.prepare("UPDATE accounts SET display_name=? WHERE email=?").run(name,email).changes>0;
+    },
     async recordGame(email,won) {
       db.prepare("UPDATE accounts SET games=games+1,wins=wins+? WHERE email=?").run(won,email);
     },
@@ -212,6 +265,7 @@ async function createPostgresDatabase(connectionString) {
       WHERE table_schema=current_schema() AND table_name='accounts' AND column_name='verified_at'`);
     await pool.query("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS username TEXT");
     await pool.query("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS verified_at BIGINT");
+    await pool.query("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS display_name TEXT");
     if (!verifiedColumn.rowCount)
       await pool.query("UPDATE accounts SET verified_at=0 WHERE verified_at IS NULL");
     await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_unique ON accounts(lower(username)) WHERE username IS NOT NULL");
@@ -227,6 +281,45 @@ async function createPostgresDatabase(connectionString) {
       await pool.query(`INSERT INTO wallets(owner,coins,owned,equipped) VALUES($1,$2,$3,$4)
         ON CONFLICT(owner) DO UPDATE SET coins=EXCLUDED.coins,owned=EXCLUDED.owned,equipped=EXCLUDED.equipped`,
       [owner,coins,JSON.stringify(owned),JSON.stringify(equipped)]);
+    },
+    async mergeGuestData(guestOwner,email,{games,wins}) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const claimed = await client.query(`INSERT INTO guest_migrations(guest_owner,account_email)
+          VALUES($1,$2) ON CONFLICT(guest_owner) DO NOTHING RETURNING guest_owner`,[guestOwner,email]);
+        if (!claimed.rowCount) {
+          await client.query("COMMIT");
+          return false;
+        }
+        const guestWallet = (await client.query(
+          "SELECT coins,owned,equipped FROM wallets WHERE owner=$1 FOR UPDATE",[guestOwner]
+        )).rows[0];
+        if (guestWallet) {
+          const inserted = await client.query(`INSERT INTO wallets(owner,coins,owned,equipped)
+            VALUES($1,$2,$3,$4) ON CONFLICT(owner) DO NOTHING`,
+          [email,guestWallet.coins,guestWallet.owned,guestWallet.equipped]);
+          if (!inserted.rowCount) {
+            const accountWallet = (await client.query(
+              "SELECT coins,owned,equipped FROM wallets WHERE owner=$1 FOR UPDATE",[email]
+            )).rows[0];
+            const merged = mergeWallets(guestWallet,accountWallet);
+            await client.query(`UPDATE wallets SET coins=$2,owned=$3,equipped=$4 WHERE owner=$1`,
+              [email,merged.coins,JSON.stringify(merged.owned),JSON.stringify(merged.equipped)]);
+          }
+        }
+        const updated = await client.query(
+          "UPDATE accounts SET games=games+$2,wins=wins+$3 WHERE email=$1",[email,games,wins]
+        );
+        if (!updated.rowCount) throw new Error("Cannot merge guest data into a missing account");
+        await client.query("COMMIT");
+        return true;
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      } finally {
+        client.release();
+      }
     },
     async getAccount(email) {
       return (await pool.query("SELECT salt,hash FROM accounts WHERE email=$1",[email])).rows[0];
@@ -384,6 +477,13 @@ async function createPostgresDatabase(connectionString) {
     },
     async getStats(email) {
       return (await pool.query("SELECT games,wins FROM accounts WHERE email=$1",[email])).rows[0] ?? null;
+    },
+    async getDisplayName(email) {
+      return (await pool.query("SELECT display_name FROM accounts WHERE email=$1",[email])).rows[0]?.display_name ?? null;
+    },
+    async saveDisplayName(email,name) {
+      const result = await pool.query("UPDATE accounts SET display_name=$2 WHERE email=$1",[email,name]);
+      return result.rowCount>0;
     },
     async recordGame(email,won) {
       await pool.query("UPDATE accounts SET games=games+1,wins=wins+$2 WHERE email=$1",[email,won]);

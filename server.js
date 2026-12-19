@@ -55,6 +55,40 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
     send(c,{type:"wallet",data,action:type});
   }
   const stats = client => client.email ? db.getStats(client.email) : null;
+  function readGuestStats(value) {
+    if (value===undefined) return {games:0,wins:0};
+    if (!value || typeof value!=="object" || !Number.isSafeInteger(value.games) ||
+        !Number.isSafeInteger(value.wins) || value.games<0 || value.games>1000000 ||
+        value.wins<0 || value.wins>value.games) return null;
+    return {games:value.games,wins:value.wins};
+  }
+  async function finishAccountLogin(client,email,guestStatsInput,displayNameInput) {
+    const guestStats = readGuestStats(guestStatsInput);
+    if (!guestStats) {
+      error(client,"訪客戰績資料無效，請重新載入頁面再登入");
+      return null;
+    }
+    const storedName = await db.getDisplayName(email);
+    const proposedName = validDisplayName(displayNameInput) ? displayNameInput.trim() : null;
+    const displayName = storedName ?? proposedName;
+    const guestKey = randomBytes(24).toString("hex");
+    const guestDataMerged = await db.mergeGuestData(client.guest,email,guestStats);
+    if (storedName===null && displayName) await db.saveDisplayName(email,displayName);
+    client.email = email;
+    client.guest = `guest:${guestKey}`;
+    const accountWallet = await wallet(client);
+    if (displayName) {
+      client.profile = {...client.profile,name:displayName,equipped:accountWallet.equipped};
+    }
+    return {
+      email,
+      displayName,
+      stats:await stats(client),
+      wallet:accountWallet,
+      guestKey,
+      guestDataMerged
+    };
+  }
   const attempts = new Map();
   const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || "")
     .split(",").map(origin=>origin.trim()).filter(Boolean));
@@ -67,6 +101,7 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
   }
   const validEmail = email => typeof email==="string" && email.length<=254 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  const validDisplayName = name => typeof name==="string" && !!name.trim() && name.trim().length<=10;
   const validUsername = username => typeof username==="string" && /^[A-Za-z0-9_]{3,20}$/.test(username);
   function appOrigin() {
     const configuredAppUrl = process.env.PUBLIC_APP_URL || [...allowedOrigins][0];
@@ -76,7 +111,7 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
       throw new Error("PUBLIC_APP_URL must be an allowed HTTPS origin");
     return url.origin;
   }
-  async function account(client,{type,identifier,password}) {
+  async function account(client,{type,identifier,password,guestStats,displayName}) {
     if (client.room || client.busy) return error(client,"請先離開房間");
     if (type==="logout") {
       client.email = null;
@@ -93,11 +128,21 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
       const hash = await derive(password,salt,64,{N:32768,maxmem:64*1024*1024});
       if (row && row.verified_at==null) return error(client,"請先確認 Email，再登入。");
       if (!row || !timingSafeEqual(hash,row.hash)) return error(client,"帳號或密碼錯誤");
-      client.email = row.email;
-      send(client,{type:"account",email:row.email,stats:await stats(client),wallet:await wallet(client)});
+      const data = await finishAccountLogin(client,row.email,guestStats,displayName);
+      if (data) send(client,{type:"account",...data});
     } finally {
       client.busy = false;
     }
+  }
+  async function updateProfile(client,{name}) {
+    if (!client.email) return error(client,"請先登入帳號");
+    if (client.room) return error(client,"請先離開房間再修改暱稱");
+    if (!validDisplayName(name)) return error(client,"暱稱需為 1 至 10 個字");
+    const displayName = name.trim();
+    if (!await db.saveDisplayName(client.email,displayName)) return error(client,"儲存暱稱失敗，請重試");
+    const equipped = (await wallet(client)).equipped;
+    client.profile = {...client.profile,name:displayName,equipped};
+    send(client,{type:"profile",name:displayName});
   }
 
   async function registerAccount(client,{username,email,password}) {
@@ -155,7 +200,7 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
     client.googleNonceExpires = Date.now()+5*60*1000;
     send(client,{type:"google-nonce",nonce:client.googleNonce});
   }
-  async function googleLogin(client,{nonce,credential}) {
+  async function googleLogin(client,{nonce,credential,guestStats,displayName}) {
     if (client.room || client.busy) return error(client,"請先離開房間");
     const expectedNonce = client.googleNonce;
     const expiresAt = client.googleNonceExpires;
@@ -183,8 +228,8 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
         email,payload.sub,randomBytes(16),randomBytes(64),Date.now()
       );
       if (!linkedEmail) return error(client,"此 Google 帳戶無法連結，請使用原登入方式");
-      client.email = linkedEmail;
-      send(client,{type:"account",email:linkedEmail,stats:await stats(client),wallet:await wallet(client)});
+      const data = await finishAccountLogin(client,linkedEmail,guestStats,displayName);
+      if (data) send(client,{type:"account",...data});
     } finally {
       client.busy = false;
     }
@@ -441,13 +486,18 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
       return;
     }
     if (c.busy) return error(c,"登入處理中");
+    if (type==="profile-update") return updateProfile(c,msg);
     if (["inventory","buy","equip","unequip"].includes(type)) return fashion(c,msg);
     if (["random","create","join"].includes(type)) {
       if (c.room) return error(c,"已在房間內");
       const {name} = msg;
       if (typeof name!=="string" || !name.trim() || name.length>10) return error(c,"角色資料無效");
       let room = rooms.get(msg.code);
-      c.profile = {name:name.trim(),equipped:(await wallet(c)).equipped};
+      const [savedName,data] = await Promise.all([
+        c.email ? db.getDisplayName(c.email) : null,
+        wallet(c)
+      ]);
+      c.profile = {name:savedName ?? name.trim(),equipped:data.equipped};
       if (type==="random") {
         if (queue && Date.now()>=queue.until) start(queue);
         if (!queue) {

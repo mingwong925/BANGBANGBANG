@@ -12,7 +12,7 @@
 2. 在 Render 從此 GitHub repository 建立 Blueprint，依 `render.yaml` 建立服務，並設定 `DATABASE_URL` 為 Neon 連線字串。
 3. Render 部署完成後，複製服務網址。將 `ALLOWED_ORIGINS` 設為 Vercel 網站的完整來源，例如 `https://your-game.vercel.app`，不要加路徑或結尾斜線。
 4. 在 Vercel 匯入同一 repository，設定 `VITE_SERVER_URL` 為 Render 服務網址（例如 `https://bangbangbang-game-server.onrender.com`），再部署或重新部署前端。
-5. 新玩家以 Google 登入／註冊；首次 Google 登入會自動建立帳號，不需寄確認信。要啟用此流程，在 Google Cloud 建立 Web OAuth client，將 Vercel 網站來源加入「Authorized JavaScript origins」，並把同一個 Client ID 設為 Render 的 `GOOGLE_CLIENT_ID` 及 Vercel 的 `VITE_GOOGLE_CLIENT_ID`，然後重新部署兩邊。此流程不需 Client Secret；伺服器會驗證 Google ID token 和一次性 nonce。
+5. 玩家可用 Google 帳戶登入／註冊；首次登入會自動建立帳號，不需寄確認信。這只驗證 Google 帳戶，不會讀取 Gmail 郵件。Google Cloud 的 OAuth 同意畫面需填妥網站首頁及隱私權政策網址，並發布應用程式；Web OAuth client 的「Authorized JavaScript origins」需加入 Vercel 網站來源。同一個 Client ID 設為 Render 的 `GOOGLE_CLIENT_ID` 及 Vercel 的 `VITE_GOOGLE_CLIENT_ID`，然後重新部署兩邊。此流程不需 Client Secret；伺服器會驗證 Google ID token 和一次性 nonce。
 6. 舊有 Email 驗證及密碼重設流程仍需 Resend：設定 `RESEND_API_KEY` 和 `AUTH_EMAIL_FROM`（已驗證的寄件地址）。`PUBLIC_APP_URL` 必須是列在 `ALLOWED_ORIGINS` 中的 HTTPS 網站來源。
 
 `/health` 是 Render 健康檢查端點。Render Free 閒置 15 分鐘會休眠，重新喚醒可能需約一分鐘；休眠或重新部署會中斷進行中的房間，但 Neon 內已保存的帳號資料不會因此消失。Neon Free 資料庫閒置時會暫停計算資源，首次查詢可能有延遲。既有本機 SQLite 資料不會自動搬到 Neon；新建的 Neon 資料庫會從空資料開始，既有 Neon 帳號及戰績則會保留並套用相容的資料庫遷移。
@@ -21,10 +21,10 @@
 
 - 「隨機對戰」優先配對同一伺服器上的真人。首位玩家開啟 10 秒倒數，後加入者共用剩餘時間，滿 3 人提前開局，逾時以 NPC 補滿並打亂座次。等待時可取消。補位角色隨機穿上衣及配飾，使用隨機暱稱及不同程度的策略，對局不標示 NPC 身分。
 - 「好友房間」由房主分享 6 位房號或邀請連結，按開始後自動補滿 3 席。開局後離線由 NPC 接管，不可中途重連入座。結算後可返回房間再戰。
-- 沙漠首頁展示自然站立的角色。初始角色為白色並戴基本西部帽，沒有衣服或其他配飾。暱稱、音效、畫質和減少動作設定儲存在目前瀏覽器。
+- 沙漠首頁展示自然站立的角色。新角色預設無帽、白色膚色，沒有衣服或其他配飾。訪客暱稱、音效、畫質和減少動作設定儲存在目前瀏覽器。
 - 新玩家開始時有 500 金幣。隨機對戰及好友房均在結算時派發金幣：冠軍 50、第二名（最後出局）10、第三名 0。提前離開不獲獎。
 - 「時裝店」有帽子、頸巾、眼鏡、衣服及膚色共 31 款。上下滑動商品方格，點選試穿，左右拖動角色旋轉預覽。確認購買後直接穿戴。「背包」可切換或卸下已購時裝，每類同時穿戴一件，卸下膚色即恢復白色。造型同步至牌桌及勝利舞台。
-- 金幣、已購時裝及穿戴狀態由伺服器保存在同一資料庫（本機使用 SQLite，Render 部署使用 Neon PostgreSQL），帳號與訪客分開。訪客靠目前瀏覽器的本機識別碼取回背包，清除網站資料會失去存取權，登入不會自動合併。
+- 帳號暱稱、金幣、已購時裝及目前穿搭由伺服器保存在同一資料庫（本機使用 SQLite，Render 部署使用 Neon PostgreSQL），可在不同裝置登入後同步；訪客暱稱及戰績只存在目前瀏覽器。首次登入會一次性合併目前瀏覽器的訪客金幣、已購時裝、穿搭及本機戰績；帳號已有錢包時金幣相加，新帳號則沿用訪客餘額以免重複計入 500 起始金幣，時裝去重且帳號已有的穿搭優先。合併後會更換訪客識別碼，避免重複匯入。訪客靠目前瀏覽器的本機識別碼取回背包，清除網站資料會失去訪客存取權。
 - 免登入可遊玩，訪客戰績只存於本機。註冊需設定唯一帳號名稱、密碼及 Email；Email 只用於 24 小時有效的確認連結，確認前不能使用帳號登入。舊版已存在帳號會保留並視為已確認；舊帳號仍可用原 Email 登入。確認後可用帳號／密碼或同 Email 的 Google 登入，Google 登入只連結已確認的既有帳號，不會略過註冊。啟用 Resend 後可透過一次性、30 分鐘有效的 Email 連結重設密碼；Token 只以雜湊形式儲存。本機伺服器會在使用者家目錄的 `.bangbangbang.sqlite` 保存 Email、帳號名稱、加鹽 scrypt 密碼雜湊及戰績；Render 部署則使用 Neon PostgreSQL。房間僅保存在記憶體。
 - `npm run build` 後用 `npm start` 啟動建置版，預設 `127.0.0.1:4173` 僅限本機。要給同一可信局域網的朋友試玩，可在 PowerShell 執行 `$env:HOST='0.0.0.0'; npm start`，以主機的區域網路 IP 開啟遊戲再複製邀請連結。未加密的 LAN 測試請使用訪客。對外部署請使用 HTTPS，反向代理保留 Host 並支援 `/table/` 的 Socket.IO 輪詢及 WebSocket；不要公開 Vite 開發伺服器。
 - 伺服器負責洗牌、彈巢、回合及結算。每人只收到自己的手牌和透視結果。行動倒數 30 秒，逾時自動開槍；回合結束棄牌另計 10 秒，逾時優先棄掉正在預覽的牌，否則從左起棄牌。
