@@ -132,11 +132,12 @@ function accessories(skin,head,chest) {
   part(tie,new T.OctahedronGeometry(.13),0,.15,.47,0x9955b9);
 
   // Bind-space fabric follows the skeleton without a second mesh crossing the skin.
-  const shirtInk = {value:new T.Color()}, striped = {value:false};
+  const shirtInk = {value:new T.Color()}, striped = {value:false}, shirtGray = {value:0};
   const headIndex = skin.skeleton.bones.indexOf(head);
   function tailor(shader) {
     shader.uniforms.shirtInk = shirtInk;
     shader.uniforms.striped = striped;
+    shader.uniforms.shirtGray = shirtGray;
     // The unposed shop thumbnail uses the same weighted geometry without skinning.
     shader.vertexShader = `varying vec4 fabricPos;
       #ifndef USE_SKINNING
@@ -146,7 +147,7 @@ function accessories(skin,head,chest) {
       ${shader.vertexShader}`.replace(
       "#include <begin_vertex>",`#include <begin_vertex>
       fabricPos = vec4(position * ${scale} + vec3(0.,.31,0.), skinIndex.x == ${headIndex}.0 ? skinWeight.x : 0.);`);
-    shader.fragmentShader = `varying vec4 fabricPos;\nuniform vec3 shirtInk;\nuniform bool striped;\n${shader.fragmentShader}`.replace(
+    shader.fragmentShader = `varying vec4 fabricPos;\nuniform vec3 shirtInk;\nuniform bool striped;\nuniform float shirtGray;\n${shader.fragmentShader}`.replace(
       "#include <color_fragment>",`#include <color_fragment>
       float x = abs(fabricPos.x), y = fabricPos.y;
       if (x < .89 && y > .80 && fabricPos.w < .8) {
@@ -155,31 +156,36 @@ function accessories(skin,head,chest) {
         if (x > .81 || y < .87 || x < .022) fabric = shirtInk*.55;
         if (fabricPos.z > .2 && length(vec2(x,mod(y-.02,.14)-.07)) < .021)
           fabric = vec3(1.,.73,.25);
-        diffuseColor.rgb = fabric;
+        diffuseColor.rgb = mix(fabric,vec3(dot(fabric,vec3(.21,.72,.07))),shirtGray);
       }
       #ifdef PRODUCT_ONLY
         else discard;
       #endif`);
   }
-  return (equipped={})=>{
-    const item = slot=>catalog.find(entry=>entry.id===equipped[slot]);
-    const lenses = item("glasses"), cloth = item("scarf"), shirt = item("shirt");
-    glasses.visible = !!lenses;
-    scarf.visible = !!cloth;
-    for (const group of [glasses,scarf]) {
-      const selected = group.getObjectByName(equipped[group.name] ?? "none") ?? (group===glasses ? round : bandana);
-      for (const child of group.children) if (child.isGroup) child.visible = child===selected;
-    }
-    if (lenses) for (const p of round.children) if (p.userData.dye) p.material.color.set(lenses.color);
-    if (cloth) for (const p of bandana.children) p.material.color.set(cloth.color);
-    if (shirt) {
-      shirtInk.value.set(shirt.color);
-      striped.value = !!shirt.stripe;
-    }
-    const compile = shirt ? tailor : T.Material.prototype.onBeforeCompile;
-    if (skin.material.onBeforeCompile!==compile) {
-      skin.material.onBeforeCompile = compile;
-      skin.material.needsUpdate = true;
+  return {
+    wear(equipped={}) {
+      const item = slot=>catalog.find(entry=>entry.id===equipped[slot]);
+      const lenses = item("glasses"), cloth = item("scarf"), shirt = item("shirt");
+      glasses.visible = !!lenses;
+      scarf.visible = !!cloth;
+      for (const group of [glasses,scarf]) {
+        const selected = group.getObjectByName(equipped[group.name] ?? "none") ?? (group===glasses ? round : bandana);
+        for (const child of group.children) if (child.isGroup) child.visible = child===selected;
+      }
+      if (lenses) for (const p of round.children) if (p.userData.dye) p.material.color.set(lenses.color);
+      if (cloth) for (const p of bandana.children) p.material.color.set(cloth.color);
+      if (shirt) {
+        shirtInk.value.set(shirt.color);
+        striped.value = !!shirt.stripe;
+      }
+      const compile = shirt ? tailor : T.Material.prototype.onBeforeCompile;
+      if (skin.material.onBeforeCompile!==compile) {
+        skin.material.onBeforeCompile = compile;
+        skin.material.needsUpdate = true;
+      }
+    },
+    setGray(value) {
+      shirtGray.value = value;
     }
   };
 }
@@ -215,7 +221,9 @@ export function createDealer(template,hat,camera) {
       thigh:joint(bone("thigh"+suffix)),shin:joint(bone("shin"+suffix))};
   });
   if (!hat) addMitts(chains,root,camera);
-  const wear = hat ? accessories(skin,head,chest) : null;
+  const wardrobe = hat ? accessories(skin,head,chest) : null;
+  const wear = wardrobe?.wear ?? (()=>{});
+  const setGray = wardrobe?.setGray ?? (()=>{});
 
   const idle = {breath:0,sway:0,look:0,nod:0,raise:0,fan:0,tilt:0};
   function rest(time,dt,focus,thinking) {
@@ -329,5 +337,5 @@ export function createDealer(template,hat,camera) {
       pointBone(lower,vec(side*.06,-1,.73+.12*Math.sin(t*1.34+side)).applyQuaternion(facing));
     }
   }
-  return {root,pose,rest,release,cheer,stand,wear};
+  return {root,pose,rest,release,cheer,stand,wear,setGray};
 }

@@ -86,9 +86,36 @@
       <small>★　PLAYER CLUB　★</small><h2>玩家帳號</h2>
       <p id="account-note"></p>
       <form id="credentials">
-        <input type="email" id="email" autocomplete="email" placeholder="Email" aria-label="Email" maxlength="254" required>
-        <input type="password" id="password" autocomplete="current-password" placeholder="密碼（至少 8 字）" aria-label="密碼" minlength="8" maxlength="128" required>
-        <button class="gold" value="login">登入</button><button value="register">註冊</button>
+        <input type="text" id="login-identifier" autocomplete="username" placeholder="帳號名稱（舊帳號可用 Email）" aria-label="帳號名稱或 Email" maxlength="254" required>
+        <input type="password" id="login-password" autocomplete="current-password" placeholder="密碼（至少 8 字）" aria-label="密碼" minlength="8" maxlength="128" required>
+        <button class="gold">登入</button>
+      </form>
+      <div id="google-signin" hidden></div>
+      <button id="register-toggle" type="button">建立帳號</button>
+      <button id="resend-verification" type="button">重寄確認信</button>
+      <button id="forgot-password" type="button">忘記密碼？</button>
+      <form id="registration" hidden>
+        <input type="text" id="register-username" autocomplete="username" placeholder="帳號名稱（3-20 位英數字或底線）" aria-label="帳號名稱" minlength="3" maxlength="20" pattern="[A-Za-z0-9_]{3,20}" required>
+        <input type="email" id="register-email" autocomplete="email" placeholder="Email（只用於確認帳號）" aria-label="註冊確認 Email" maxlength="254" required>
+        <input type="password" id="register-password" autocomplete="new-password" placeholder="設定密碼（至少 8 字）" aria-label="設定密碼" minlength="8" maxlength="128" required>
+        <button class="gold">建立帳號並寄送確認信</button>
+        <button class="auth-back" type="button">返回登入</button>
+      </form>
+      <p id="auth-status" hidden></p>
+      <button id="verify-back" class="auth-back" type="button" hidden>返回登入</button>
+      <form id="verification-email-request" hidden>
+        <input type="email" id="verification-email" autocomplete="email" placeholder="註冊時使用的 Email" aria-label="重寄確認信 Email" maxlength="254" required>
+        <button class="gold">重寄確認信</button>
+        <button class="auth-back" type="button">返回登入</button>
+      </form>
+      <form id="password-reset-request" hidden>
+        <input type="email" id="reset-email" autocomplete="email" placeholder="Email" aria-label="重設密碼 Email" maxlength="254" required>
+        <button class="gold">寄送重設連結</button>
+        <button class="auth-back" type="button">返回登入</button>
+      </form>
+      <form id="password-reset-complete" hidden>
+        <input type="password" id="reset-password" autocomplete="new-password" placeholder="新密碼（至少 8 字）" aria-label="新密碼" minlength="8" maxlength="128" required>
+        <button class="gold">設定新密碼</button>
       </form>
       <button id="logout" hidden>登出</button>
       <button data-page="home">返回主選單</button>
@@ -140,6 +167,7 @@
       <div id="load-step">正在準備西部小鎮…</div>
     </div>
   </div>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script type="module" src="./game.js"></script>
 </body>
 </html>

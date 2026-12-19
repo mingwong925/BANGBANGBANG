@@ -347,7 +347,7 @@ export async function createScene(onAssetLoaded) {
   }
   function hatIndex(player) {
     const index = premium.findIndex(item=>item.id===player.equipped?.hat);
-    return index<0 ? 0 : 3+index;
+    return index<0 ? 1 : 3+index;
   }
   const skin = champion.root.getObjectByProperty("isSkinnedMesh",true).material;
   const originalSkin = skin.color.clone();
@@ -426,7 +426,7 @@ export async function createScene(onAssetLoaded) {
   let celebrationStart = null;
   const actors = names.map(name => {
     const hat = set.getObjectByName(name+"Hat");
-    const {root,pose,rest,release,wear} = createDealer(dealer,hat);
+    const {root,pose,rest,release,wear,setGray} = createDealer(dealer,hat);
     hat.clear();
     const wardrobe = hats.map(option=>option?.clone());
     hat.add(...wardrobe.slice(1));
@@ -453,7 +453,7 @@ export async function createScene(onAssetLoaded) {
       colors.push({color,base:color.clone(),gray,skin:obj.isSkinnedMesh});
     });
     const chair = set.getObjectByName(name+"Seat");
-    return {root,chair,cards,pose,rest,release,wear,colors,wardrobe,gray:0,home:root.position.clone(),yaw:root.rotation.y};
+    return {root,chair,cards,pose,rest,release,wear,setGray,colors,wardrobe,gray:0,home:root.position.clone(),yaw:root.rotation.y};
   });
   let deck;
   for (let i=0; i<5; i++) {
@@ -599,6 +599,7 @@ export async function createScene(onAssetLoaded) {
       if (actor.gray !== gray) {
         actor.gray = gray;
         for (const {color,base,gray:muted} of colors) color.lerpColors(base,muted,gray);
+        actor.setGray(gray);
       }
       root.position.y = 1.22*(1-Math.cos(root.rotation.x));
       const shift = -.62*Math.sin(root.rotation.x);
@@ -638,6 +639,7 @@ export async function createScene(onAssetLoaded) {
         const hat = hatIndex(players[i+1]);
         actor.wardrobe.forEach((option,j)=>{ if (option) option.visible = j===hat; });
         actor.gray = 0;
+        actor.setGray(0);
         for (const item of actor.colors) {
           if (item.skin) {
             item.original ??= item.base.clone();

@@ -5,29 +5,60 @@ import { Pool } from "pg";
 
 const sqliteSchema = `
   CREATE TABLE IF NOT EXISTS accounts (
-    email TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL,
-    games INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0
+    email TEXT PRIMARY KEY, username TEXT, salt BLOB NOT NULL, hash BLOB NOT NULL,
+    games INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0,
+    verified_at INTEGER
   );
   CREATE TABLE IF NOT EXISTS wallets (
     owner TEXT PRIMARY KEY, coins INTEGER NOT NULL DEFAULT 0 CHECK(coins>=0),
     owned TEXT NOT NULL DEFAULT '[]', equipped TEXT NOT NULL DEFAULT '{}'
+  );
+  CREATE TABLE IF NOT EXISTS password_resets (
+    email TEXT PRIMARY KEY, token_hash BLOB NOT NULL,
+    expires_at INTEGER NOT NULL, requested_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS google_accounts (
+    email TEXT PRIMARY KEY, subject TEXT NOT NULL UNIQUE
+  );
+  CREATE TABLE IF NOT EXISTS email_verifications (
+    email TEXT PRIMARY KEY, token_hash BLOB NOT NULL,
+    expires_at INTEGER NOT NULL, requested_at INTEGER NOT NULL
   );
 `;
 
 const postgresSchema = `
   CREATE TABLE IF NOT EXISTS accounts (
-    email TEXT PRIMARY KEY, salt BYTEA NOT NULL, hash BYTEA NOT NULL,
-    games INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0
+    email TEXT PRIMARY KEY, username TEXT, salt BYTEA NOT NULL, hash BYTEA NOT NULL,
+    games INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0,
+    verified_at BIGINT
   );
   CREATE TABLE IF NOT EXISTS wallets (
     owner TEXT PRIMARY KEY, coins INTEGER NOT NULL DEFAULT 0 CHECK(coins>=0),
     owned TEXT NOT NULL DEFAULT '[]', equipped TEXT NOT NULL DEFAULT '{}'
+  );
+  CREATE TABLE IF NOT EXISTS password_resets (
+    email TEXT PRIMARY KEY, token_hash BYTEA NOT NULL,
+    expires_at BIGINT NOT NULL, requested_at BIGINT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS google_accounts (
+    email TEXT PRIMARY KEY, subject TEXT NOT NULL UNIQUE
+  );
+  CREATE TABLE IF NOT EXISTS email_verifications (
+    email TEXT PRIMARY KEY, token_hash BYTEA NOT NULL,
+    expires_at BIGINT NOT NULL, requested_at BIGINT NOT NULL
   );
 `;
 
 function createSqliteDatabase(filename) {
   const db = new DatabaseSync(filename);
   db.exec(sqliteSchema);
+  const accountColumns = new Set(db.prepare("PRAGMA table_info(accounts)").all().map(column=>column.name));
+  if (!accountColumns.has("username")) db.exec("ALTER TABLE accounts ADD COLUMN username TEXT");
+  if (!accountColumns.has("verified_at")) {
+    db.exec("ALTER TABLE accounts ADD COLUMN verified_at INTEGER");
+    db.exec("UPDATE accounts SET verified_at=0 WHERE verified_at IS NULL");
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_unique ON accounts(lower(username)) WHERE username IS NOT NULL");
   return {
     async getWallet(owner) {
       return db.prepare("SELECT coins,owned,equipped FROM wallets WHERE owner=?").get(owner);
@@ -40,9 +71,118 @@ function createSqliteDatabase(filename) {
     async getAccount(email) {
       return db.prepare("SELECT salt,hash FROM accounts WHERE email=?").get(email);
     },
+    async getAccountByLogin(identifier) {
+      return db.prepare(`SELECT email,username,salt,hash,verified_at FROM accounts
+        WHERE email=? OR lower(username)=lower(?)`).get(identifier.toLowerCase(),identifier);
+    },
     async createAccount(email,salt,hash) {
-      return db.prepare("INSERT OR IGNORE INTO accounts(email,salt,hash) VALUES(?,?,?)")
+      return db.prepare("INSERT OR IGNORE INTO accounts(email,salt,hash,verified_at) VALUES(?,?,?,0)")
         .run(email,salt,hash).changes>0;
+    },
+    async createPendingAccount(email,username,salt,hash,tokenHash,expiresAt,requestedAt) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const duplicate = db.prepare(`SELECT 1 FROM accounts
+          WHERE email=? OR lower(username)=lower(?)`).get(email,username);
+        if (duplicate) {
+          db.exec("COMMIT");
+          return false;
+        }
+        db.prepare(`INSERT INTO accounts(email,username,salt,hash,verified_at)
+          VALUES(?,?,?,?,NULL)`).run(email,username,salt,hash);
+        db.prepare(`INSERT INTO email_verifications(email,token_hash,expires_at,requested_at)
+          VALUES(?,?,?,?)`).run(email,tokenHash,expiresAt,requestedAt);
+        db.exec("COMMIT");
+        return true;
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
+    },
+    async createEmailVerification(email,tokenHash,expiresAt,requestedAt) {
+      const account = db.prepare("SELECT verified_at FROM accounts WHERE email=?").get(email);
+      if (!account || account.verified_at!==null) return false;
+      const previous = db.prepare("SELECT requested_at FROM email_verifications WHERE email=?").get(email);
+      if (previous && previous.requested_at>requestedAt-60000) return false;
+      db.prepare(`INSERT INTO email_verifications(email,token_hash,expires_at,requested_at) VALUES(?,?,?,?)
+        ON CONFLICT(email) DO UPDATE SET token_hash=excluded.token_hash,
+          expires_at=excluded.expires_at,requested_at=excluded.requested_at`)
+        .run(email,tokenHash,expiresAt,requestedAt);
+      return true;
+    },
+    async verifyEmail(tokenHash,now) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const row = db.prepare("SELECT email FROM email_verifications WHERE token_hash=? AND expires_at>?")
+          .get(tokenHash,now);
+        if (!row) {
+          db.exec("COMMIT");
+          return null;
+        }
+        const updated = db.prepare("UPDATE accounts SET verified_at=? WHERE email=? AND verified_at IS NULL")
+          .run(now,row.email);
+        db.prepare("DELETE FROM email_verifications WHERE email=?").run(row.email);
+        db.exec("COMMIT");
+        return updated.changes ? row.email : null;
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
+    },
+    async loginWithGoogle(email,subject) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const bySubject = db.prepare("SELECT email FROM google_accounts WHERE subject=?").get(subject);
+        if (bySubject) {
+          db.exec("COMMIT");
+          return bySubject.email;
+        }
+        const account = db.prepare("SELECT email FROM accounts WHERE email=? AND verified_at IS NOT NULL").get(email);
+        if (!account) {
+          db.exec("COMMIT");
+          return null;
+        }
+        const byEmail = db.prepare("SELECT subject FROM google_accounts WHERE email=?").get(email);
+        if (byEmail) {
+          db.exec("COMMIT");
+          return null;
+        }
+        db.prepare("INSERT INTO google_accounts(email,subject) VALUES(?,?)").run(email,subject);
+        db.exec("COMMIT");
+        return email;
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
+    },
+    async createPasswordReset(email,tokenHash,expiresAt,requestedAt) {
+      if (!db.prepare("SELECT 1 FROM accounts WHERE email=? AND verified_at IS NOT NULL").get(email)) return false;
+      const previous = db.prepare("SELECT requested_at FROM password_resets WHERE email=?").get(email);
+      if (previous && previous.requested_at>requestedAt-60000) return false;
+      db.prepare(`INSERT INTO password_resets(email,token_hash,expires_at,requested_at) VALUES(?,?,?,?)
+        ON CONFLICT(email) DO UPDATE SET token_hash=excluded.token_hash,
+          expires_at=excluded.expires_at,requested_at=excluded.requested_at`)
+        .run(email,tokenHash,expiresAt,requestedAt);
+      return true;
+    },
+    async resetPassword(tokenHash,salt,hash,now) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const row = db.prepare("SELECT email FROM password_resets WHERE token_hash=? AND expires_at>?")
+          .get(tokenHash,now);
+        if (!row) {
+          db.exec("COMMIT");
+          return null;
+        }
+        const result = db.prepare("UPDATE accounts SET salt=?,hash=? WHERE email=?")
+          .run(salt,hash,row.email);
+        db.prepare("DELETE FROM password_resets WHERE email=?").run(row.email);
+        db.exec("COMMIT");
+        return result.changes ? row.email : null;
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
     },
     async getStats(email) {
       return db.prepare("SELECT games,wins FROM accounts WHERE email=?").get(email) ?? null;
@@ -64,6 +204,13 @@ async function createPostgresDatabase(connectionString) {
   const pool = new Pool({connectionString,max:5,connectionTimeoutMillis:10000});
   try {
     await pool.query(postgresSchema);
+    const verifiedColumn = await pool.query(`SELECT 1 FROM information_schema.columns
+      WHERE table_schema=current_schema() AND table_name='accounts' AND column_name='verified_at'`);
+    await pool.query("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS username TEXT");
+    await pool.query("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS verified_at BIGINT");
+    if (!verifiedColumn.rowCount)
+      await pool.query("UPDATE accounts SET verified_at=0 WHERE verified_at IS NULL");
+    await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_unique ON accounts(lower(username)) WHERE username IS NOT NULL");
   } catch (err) {
     await pool.end();
     throw err;
@@ -80,12 +227,152 @@ async function createPostgresDatabase(connectionString) {
     async getAccount(email) {
       return (await pool.query("SELECT salt,hash FROM accounts WHERE email=$1",[email])).rows[0];
     },
+    async getAccountByLogin(identifier) {
+      return (await pool.query(`SELECT email,username,salt,hash,verified_at FROM accounts
+        WHERE email=$1 OR lower(username)=lower($1)`,[identifier.toLowerCase()])).rows[0];
+    },
     async createAccount(email,salt,hash) {
       const result = await pool.query(
-        "INSERT INTO accounts(email,salt,hash) VALUES($1,$2,$3) ON CONFLICT(email) DO NOTHING",
+        "INSERT INTO accounts(email,salt,hash,verified_at) VALUES($1,$2,$3,0) ON CONFLICT(email) DO NOTHING",
         [email,salt,hash]
       );
       return result.rowCount>0;
+    },
+    async createPendingAccount(email,username,salt,hash,tokenHash,expiresAt,requestedAt) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const duplicate = await client.query(`SELECT 1 FROM accounts
+          WHERE email=$1 OR lower(username)=lower($2) FOR UPDATE`,[email,username]);
+        if (duplicate.rows[0]) {
+          await client.query("ROLLBACK");
+          return false;
+        }
+        await client.query(
+          "INSERT INTO accounts(email,username,salt,hash,verified_at) VALUES($1,$2,$3,$4,NULL)",
+          [email,username,salt,hash]
+        );
+        await client.query(`INSERT INTO email_verifications(email,token_hash,expires_at,requested_at)
+          VALUES($1,$2,$3,$4)`,[email,tokenHash,expiresAt,requestedAt]);
+        await client.query("COMMIT");
+        return true;
+      } catch (err) {
+        await client.query("ROLLBACK");
+        if (err.code==="23505") return false;
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async createEmailVerification(email,tokenHash,expiresAt,requestedAt) {
+      const result = await pool.query(`INSERT INTO email_verifications(email,token_hash,expires_at,requested_at)
+        SELECT email,$2,$3,$4 FROM accounts WHERE email=$1 AND verified_at IS NULL
+        ON CONFLICT(email) DO UPDATE SET token_hash=EXCLUDED.token_hash,
+          expires_at=EXCLUDED.expires_at,requested_at=EXCLUDED.requested_at
+        WHERE email_verifications.requested_at<=EXCLUDED.requested_at-60000
+        RETURNING email`,[email,tokenHash,expiresAt,requestedAt]);
+      return result.rowCount>0;
+    },
+    async verifyEmail(tokenHash,now) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await client.query(
+          "SELECT email FROM email_verifications WHERE token_hash=$1 AND expires_at>$2 FOR UPDATE",
+          [tokenHash,now]
+        );
+        const email = result.rows[0]?.email;
+        if (!email) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+        const updated = await client.query(
+          "UPDATE accounts SET verified_at=$1 WHERE email=$2 AND verified_at IS NULL RETURNING email",
+          [now,email]
+        );
+        await client.query("DELETE FROM email_verifications WHERE email=$1",[email]);
+        await client.query("COMMIT");
+        return updated.rows[0]?.email ?? null;
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async loginWithGoogle(email,subject) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const bySubject = await client.query(
+          "SELECT email FROM google_accounts WHERE subject=$1 FOR UPDATE",[subject]
+        );
+        if (bySubject.rows[0]) {
+          await client.query("COMMIT");
+          return bySubject.rows[0].email;
+        }
+        const account = await client.query(
+          "SELECT email FROM accounts WHERE email=$1 AND verified_at IS NOT NULL FOR UPDATE",[email]
+        );
+        if (!account.rows[0]) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+        const byEmail = await client.query(
+          "SELECT subject FROM google_accounts WHERE email=$1 FOR UPDATE",[email]
+        );
+        if (byEmail.rows[0]) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+        await client.query("INSERT INTO google_accounts(email,subject) VALUES($1,$2)",[email,subject]);
+        await client.query("COMMIT");
+        return email;
+      } catch (err) {
+        await client.query("ROLLBACK");
+        if (err.code==="23505") {
+          const identity = await pool.query("SELECT email FROM google_accounts WHERE subject=$1",[subject]);
+          return identity.rows[0]?.email ?? null;
+        }
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async createPasswordReset(email,tokenHash,expiresAt,requestedAt) {
+      const result = await pool.query(`INSERT INTO password_resets(email,token_hash,expires_at,requested_at)
+        SELECT email,$2,$3,$4 FROM accounts WHERE email=$1 AND verified_at IS NOT NULL
+        ON CONFLICT(email) DO UPDATE SET token_hash=EXCLUDED.token_hash,
+          expires_at=EXCLUDED.expires_at,requested_at=EXCLUDED.requested_at
+        WHERE password_resets.requested_at<=EXCLUDED.requested_at-60000
+        RETURNING email`,[email,tokenHash,expiresAt,requestedAt]);
+      return result.rowCount>0;
+    },
+    async resetPassword(tokenHash,salt,hash,now) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await client.query(
+          "SELECT email FROM password_resets WHERE token_hash=$1 AND expires_at>$2 FOR UPDATE",
+          [tokenHash,now]
+        );
+        const email = result.rows[0]?.email;
+        if (!email) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+        const updated = await client.query(
+          "UPDATE accounts SET salt=$1,hash=$2 WHERE email=$3 RETURNING email",[salt,hash,email]
+        );
+        await client.query("DELETE FROM password_resets WHERE email=$1",[email]);
+        await client.query("COMMIT");
+        return updated.rows[0]?.email ?? null;
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      } finally {
+        client.release();
+      }
     },
     async getStats(email) {
       return (await pool.query("SELECT games,wins FROM accounts WHERE email=$1",[email])).rows[0] ?? null;

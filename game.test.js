@@ -62,6 +62,30 @@ test("four cards remain playable until end of turn; discarding does not apply a 
 });
 
 test("guest and account join one room, receive private views, finish with NPC and retain stats",{timeout:60000},async t=>{
+  const previousEnv = Object.fromEntries(
+    ["ALLOWED_ORIGINS","PUBLIC_APP_URL","RESEND_API_KEY","AUTH_EMAIL_FROM"]
+      .map(key=>[key,process.env[key]])
+  );
+  Object.assign(process.env,{
+    ALLOWED_ORIGINS:"https://game.example",
+    PUBLIC_APP_URL:"https://game.example",
+    RESEND_API_KEY:"test-api-key",
+    AUTH_EMAIL_FROM:"BANG! BANG! BANG! <reset@example.com>"
+  });
+  t.after(()=>{
+    for (const [key,value] of Object.entries(previousEnv)) {
+      if (value===undefined) delete process.env[key];
+      else process.env[key]=value;
+    }
+  });
+  const originalFetch = globalThis.fetch;
+  let verificationEmail;
+  globalThis.fetch = async (url,options)=>{
+    verificationEmail = JSON.parse(options.body);
+    return new Response(null,{status:200});
+  };
+  t.after(()=>{ globalThis.fetch=originalFetch; });
+
   const server = createServer();
   await attachGame(server,":memory:");
   server.listen(0,"127.0.0.1");
@@ -79,8 +103,16 @@ test("guest and account join one room, receive private views, finish with NPC an
     client.send(data);
     return (await response)[0];
   };
-  const credentials = {email:"sample@example.invalid",password:"test-only-password"};
-  assert.equal((await request(a,{type:"register",...credentials})).stats.games,0);
+  const credentials = {
+    username:"sample_player",email:"sample@example.invalid",password:"test-only-password"
+  };
+  assert.equal((await request(a,{type:"register",...credentials})).type,"registration-pending");
+  const verificationToken=verificationEmail.text.match(
+    /https:\/\/game\.example\/#verify=([A-Za-z0-9_-]{43})/
+  )[1];
+  assert.equal((await request(a,{type:"verify-email",token:verificationToken})).type,"email-verified");
+  const account = await request(a,{type:"login",identifier:credentials.username,password:credentials.password});
+  assert.equal(account.stats.games,0);
   const {code} = await request(a,{type:"create",...seats[0]});
   const joined = once(a,"message");
   const lobby = await request(b,{type:"join",code,...seats[1]});
@@ -118,7 +150,7 @@ test("guest and account join one room, receive private views, finish with NPC an
   assert.equal(host.state.players.filter(p=>p.alive).length,1);
   a.send({type:"leave"});
   await request(a,{type:"logout"});
-  const login = await request(a,{type:"login",...credentials});
+  const login = await request(a,{type:"login",identifier:credentials.username,password:credentials.password});
   assert.deepEqual(login.stats,host.stats);
   assert.deepEqual(login.wallet,host.wallet);
 });

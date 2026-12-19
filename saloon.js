@@ -3,10 +3,17 @@ import { catalog,categories } from "./fashion.js";
 const $ = id => document.getElementById(id);
 
 export function saloon(scene,send) {
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
   const profile = {name:JSON.parse(localStorage.getItem("cowboy") || "null")?.name ??
     `牛仔${Math.floor(Math.random()*900+100)}`};
   localStorage.setItem("cowboy",JSON.stringify(profile));
   const guest = JSON.parse(localStorage.getItem("guestStats") || '{"wins":0,"games":0}');
+  const hash = new URLSearchParams(location.hash.slice(1));
+  let resetToken = hash.get("reset");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(resetToken ?? "")) resetToken = null;
+  let emailVerificationToken = hash.get("verify");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(emailVerificationToken ?? "")) emailVerificationToken = null;
+  let authMode = resetToken ? "reset-complete" : emailVerificationToken ? "verify-email" : "login";
   let account = null;
   let room = "";
   let noticeTimer;
@@ -151,13 +158,28 @@ export function saloon(scene,send) {
     $("notice").textContent = "";
     $("identity").textContent = `${profile.name} · ${account ? "已登入" : "訪客登入"}`;
     $("account-note").textContent = account ? account.email : "免登入也可遊玩。登入後戰績儲存於此伺服器。";
-    $("credentials").hidden = !!account;
+    $("credentials").hidden = !!account || authMode!=="login";
+    $("registration").hidden = !!account || authMode!=="register";
+    $("google-signin").hidden = !googleClientId || !!account || authMode!=="login";
+    $("register-toggle").hidden = !!account || authMode!=="login";
+    $("resend-verification").hidden = !!account || authMode!=="login";
+    $("forgot-password").hidden = !!account || authMode!=="login";
+    $("verification-email-request").hidden = authMode!=="verification-request";
+    $("password-reset-request").hidden = authMode!=="reset-request";
+    $("password-reset-complete").hidden = authMode!=="reset-complete";
+    $("auth-status").hidden = authMode!=="verify-email";
+    $("auth-status").textContent = authMode==="verify-email" ? "正在確認 Email..." : "";
+    $("verify-back").hidden = authMode!=="verify-email";
     $("logout").hidden = !account;
-    $("password").value = "";
+    $("login-password").value = "";
+    $("register-password").value = "";
+    $("reset-password").value = "";
     $("nickname").value = profile.name;
     const {games,wins} = account?.stats ?? guest;
     $("record-scope").textContent = account ? account.email : "訪客 · 只計算此瀏覽器完成的對局";
     $("totals").textContent = `${games} 局　${wins} 勝　勝率 ${games ? Math.round(wins/games*100) : 0}%`;
+    if (id==="account" && !account && authMode==="login" && googleClientId)
+      send({type:"google-nonce-request"});
     if (store) {
       slot = "all";
       selection = null;
@@ -176,9 +198,58 @@ export function saloon(scene,send) {
   };
   $("credentials").onsubmit = e=>{
     e.preventDefault();
-    send({type:e.submitter?.value || "login",email:$("email").value.trim(),password:$("password").value});
-    $("password").value = "";
+    send({type:"login",identifier:$("login-identifier").value.trim(),password:$("login-password").value});
+    $("login-password").value = "";
   };
+  $("registration").onsubmit = e=>{
+    e.preventDefault();
+    send({
+      type:"register",
+      username:$("register-username").value.trim(),
+      email:$("register-email").value.trim(),
+      password:$("register-password").value
+    });
+    $("register-password").value = "";
+  };
+  $("register-toggle").onclick = ()=>{
+    authMode = "register";
+    page("account");
+  };
+  const prefilledEmail = () => {
+    const email = $("register-email").value.trim() || $("login-identifier").value.trim();
+    return email.includes("@") ? email : "";
+  };
+  $("resend-verification").onclick = ()=>{
+    $("verification-email").value = prefilledEmail();
+    authMode = "verification-request";
+    page("account");
+  };
+  $("forgot-password").onclick = ()=>{
+    $("reset-email").value = prefilledEmail();
+    authMode = "reset-request";
+    page("account");
+  };
+  document.querySelectorAll(".auth-back").forEach(button=>button.onclick=()=>{
+    if (authMode==="reset-complete") resetToken = null;
+    if (authMode==="verify-email") emailVerificationToken = null;
+    authMode = "login";
+    history.replaceState(null,"",`${location.pathname}${location.search}`);
+    page("account");
+  });
+  $("verification-email-request").onsubmit = e=>{
+    e.preventDefault();
+    send({type:"verification-email-request",email:$("verification-email").value.trim()});
+  };
+  $("password-reset-request").onsubmit = e=>{
+    e.preventDefault();
+    send({type:"password-reset-request",email:$("reset-email").value.trim()});
+  };
+  $("password-reset-complete").onsubmit = e=>{
+    e.preventDefault();
+    send({type:"password-reset-complete",token:resetToken,password:$("reset-password").value});
+    $("reset-password").value = "";
+  };
+  $("google-signin").replaceChildren();
   $("logout").onclick = ()=>send({type:"logout"});
   $("quick").onclick = ()=>send({type:"random",...profile});
   $("cancel-queue").onclick = ()=>send({type:"cancel"});
@@ -209,7 +280,9 @@ export function saloon(scene,send) {
   };
   const invitation = new URL(location.href).searchParams.get("room");
   if (/^\d{6}$/.test(invitation)) $("code").value = invitation;
-  page($("code").value ? "rooms" : "home");
+  page(resetToken || emailVerificationToken ? "account" : $("code").value ? "rooms" : "home");
+  if (resetToken) notify("請設定新密碼");
+  if (emailVerificationToken) notify("正在確認 Email...");
   return {
     page,notify,
     queue({ms,count}) {
@@ -233,6 +306,48 @@ export function saloon(scene,send) {
       page("home");
       notify(account ? "已登入" : "已登出");
     },
+    googleNonce({nonce}) {
+      const identity = window.google?.accounts?.id;
+      if (!identity || !googleClientId) return notify("Google 登入尚未載入，請重新開啟帳號頁。");
+      const button = $("google-signin");
+      button.replaceChildren();
+      identity.initialize({
+        client_id:googleClientId,
+        nonce,
+        callback(response) {
+          if (!response.credential) return notify("Google 登入未完成，請重試。");
+          button.replaceChildren();
+          send({type:"google-login",nonce,credential:response.credential});
+        }
+      });
+      identity.renderButton(button,{type:"standard",theme:"outline",size:"large",shape:"pill",locale:"zh-TW"});
+    },
+    registrationPending() {
+      notify("帳號已建立，請開啟 Email 中的連結完成確認後再登入。");
+    },
+    verificationRequested() {
+      notify("若此 Email 有待確認帳號，確認連結已寄出。請查看收件匣及垃圾郵件。");
+    },
+    verifyEmailIfPending() {
+      if (emailVerificationToken) send({type:"verify-email",token:emailVerificationToken});
+    },
+    emailVerified() {
+      emailVerificationToken = null;
+      authMode = "login";
+      history.replaceState(null,"",`${location.pathname}${location.search}`);
+      page("account");
+      notify("Email 已確認，請使用帳號名稱和密碼登入。");
+    },
+    passwordResetRequested() {
+      notify("若此 Email 已註冊且寄送服務正常，請查看收件匣及垃圾郵件。");
+    },
+    passwordResetComplete() {
+      resetToken = null;
+      authMode = "login";
+      history.replaceState(null,"",`${location.pathname}${location.search}`);
+      page("account");
+      notify("密碼已更新，請使用新密碼登入。");
+    },
     lobby(msg) {
       page("lobby");
       room = msg.code;
@@ -241,8 +356,8 @@ export function saloon(scene,send) {
       $("seats").replaceChildren(...[0,1,2].map(i=>{
         const li = document.createElement("li");
         const member = msg.members[i];
-        const hatName = catalog.find(item=>item.id===member?.equipped.hat)?.name;
-        li.textContent = member ? `${i===0 ? "★ 房主" : "玩家"}　${member.name}　${hatName ?? "無帽"}` : "空位 · 等待好友";
+        const hatName = catalog.find(item=>item.id===member?.equipped.hat)?.name ?? "西部帽";
+        li.textContent = member ? `${i===0 ? "★ 房主" : "玩家"}　${member.name}　${hatName}` : "空位 · 等待好友";
         return li;
       }));
       $("begin").disabled = !msg.host || !msg.ready;

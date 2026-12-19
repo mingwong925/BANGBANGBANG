@@ -146,7 +146,8 @@ button:enabled:active {scale:.96}
 #options input[type=range] {flex:1;padding:0;height:2em;accent-color:#ffbc4b;cursor:pointer}
 #options output {width:3em;text-align:right}
 .panel form {margin:.85em 0}
-#credentials input,#invite {display:block;width:100%;margin:.6em 0}
+#credentials input,#registration input,#verification-email-request input,#password-reset-request input,#password-reset-complete input,#invite {display:block;width:100%;margin:.6em 0}
+#google-signin {display:flex;justify-content:center;margin:.8em 0}
 #code {width:54%}
 #seats {padding:0;list-style:none}
 #seats li,#totals {background:#1a0e1c88;padding:.85em;border-radius:.8em;margin:.45em 0;line-height:1.6}

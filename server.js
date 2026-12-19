@@ -1,9 +1,11 @@
 import { Server } from "socket.io";
-import { randomBytes,randomInt,scrypt,timingSafeEqual } from "node:crypto";
+import { createHash,randomBytes,randomInt,scrypt,timingSafeEqual } from "node:crypto";
+import { OAuth2Client } from "google-auth-library";
 import { promisify } from "node:util";
 import { createDatabase } from "./database.js";
 import { Match } from "./match.js";
 import { catalog,rewards } from "./fashion.js";
+import { sendPasswordResetEmail,sendVerificationEmail } from "./password-reset-email.js";
 
 const derive = promisify(scrypt);
 const send = (client,data) => {
@@ -24,8 +26,10 @@ function bot(names) {
   return {name,equipped};
 }
 
-export async function attachGame(server,filename) {
+export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
   const db = await createDatabase(filename);
+  const googleClientId = process.env.GOOGLE_CLIENT_ID;
+  const googleAuth = authOverride ?? (googleClientId ? new OAuth2Client(googleClientId) : null);
   const owner = c => c.email ?? c.guest;
   async function wallet(c) {
     const row = await db.getWallet(owner(c));
@@ -52,31 +56,89 @@ export async function attachGame(server,filename) {
   }
   const stats = client => client.email ? db.getStats(client.email) : null;
   const attempts = new Map();
-  async function account(client,{type,email,password}) {
+  const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || "")
+    .split(",").map(origin=>origin.trim()).filter(Boolean));
+  function allowAccountAttempt(client) {
+    const key = client.address;
+    const now = Date.now();
+    for (const [ip,item] of attempts) if (item.until<=now) attempts.delete(ip);
+    if (!attempts.has(key)) attempts.set(key,{until:now+60000,count:0});
+    return ++attempts.get(key).count<=12;
+  }
+  const validEmail = email => typeof email==="string" && email.length<=254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  const validUsername = username => typeof username==="string" && /^[A-Za-z0-9_]{3,20}$/.test(username);
+  function appOrigin() {
+    const configuredAppUrl = process.env.PUBLIC_APP_URL || [...allowedOrigins][0];
+    if (!configuredAppUrl) throw new Error("PUBLIC_APP_URL is not configured");
+    const url = new URL(configuredAppUrl);
+    if (url.protocol!=="https:" || !allowedOrigins.has(url.origin))
+      throw new Error("PUBLIC_APP_URL must be an allowed HTTPS origin");
+    return url.origin;
+  }
+  async function account(client,{type,identifier,password}) {
     if (client.room || client.busy) return error(client,"請先離開房間");
     if (type==="logout") {
       client.email = null;
       return send(client,{type:"account",email:null,wallet:await wallet(client)});
     }
-    if (typeof email!=="string" || email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    if (typeof identifier!=="string" || identifier.trim().length<3 || identifier.trim().length>254 ||
         typeof password!=="string" || password.length<8 || password.length>128)
-      return error(client,"請輸入有效 Email 及 8 至 128 字密碼");
-    const key = client.address;
-    const now = Date.now();
-    for (const [ip,item] of attempts) if (item.until<=now) attempts.delete(ip);
-    if (!attempts.has(key)) attempts.set(key,{until:now+60000,count:0});
-    if (++attempts.get(key).count>12) return error(client,"操作過多，請稍後再試");
+      return error(client,"請輸入帳號及 8 至 128 字密碼");
+    if (!allowAccountAttempt(client)) return error(client,"操作過多，請稍後再試");
+    client.busy = true;
+    try {
+      const row = await db.getAccountByLogin(identifier.trim());
+      const salt = row?.salt ?? randomBytes(16);
+      const hash = await derive(password,salt,64,{N:32768,maxmem:64*1024*1024});
+      if (row && row.verified_at==null) return error(client,"請先確認 Email，再登入。");
+      if (!row || !timingSafeEqual(hash,row.hash)) return error(client,"帳號或密碼錯誤");
+      client.email = row.email;
+      send(client,{type:"account",email:row.email,stats:await stats(client),wallet:await wallet(client)});
+    } finally {
+      client.busy = false;
+    }
+  }
+
+  async function registerAccount(client,{username,email,password}) {
+    if (client.room || client.busy) return error(client,"請先離開房間");
+    if (typeof username==="string") username = username.trim();
+    if (typeof email==="string") email = email.trim();
+    if (!validUsername(username) || !validEmail(email) ||
+        typeof password!=="string" || password.length<8 || password.length>128)
+      return error(client,"帳號需為 3 至 20 位英數字或底線，並輸入有效 Email 和 8 至 128 字密碼");
+    if (!allowAccountAttempt(client)) return error(client,"操作過多，請稍後再試");
+    const apiKey = process.env.RESEND_API_KEY;
+    const from = process.env.AUTH_EMAIL_FROM;
+    if (!apiKey || !from) return error(client,"Email 寄送服務尚未設定，暫時不能註冊");
+    let origin;
+    try {
+      origin = appOrigin();
+    } catch (err) {
+      console.error("Email verification app URL is invalid:",err.message);
+      return error(client,"Email 驗證服務尚未正確設定");
+    }
     client.busy = true;
     try {
       email = email.toLowerCase();
-      const row = await db.getAccount(email);
-      const salt = row?.salt ?? randomBytes(16);
+      const salt = randomBytes(16);
       const hash = await derive(password,salt,64,{N:32768,maxmem:64*1024*1024});
-      if (type==="register") {
-        if (!await db.createAccount(email,salt,hash)) return error(client,"此 Email 已註冊");
-      } else if (!row || !timingSafeEqual(hash,row.hash)) return error(client,"Email 或密碼錯誤");
-      client.email = email;
-      send(client,{type:"account",email,stats:await stats(client),wallet:await wallet(client)});
+      const token = randomBytes(32).toString("base64url");
+      const requestedAt = Date.now();
+      const created = await db.createPendingAccount(
+        email,username,salt,hash,createHash("sha256").update(token).digest(),
+        requestedAt+24*60*60*1000,requestedAt
+      );
+      if (!created) return error(client,"帳號名稱或 Email 已使用");
+      const link = new URL("/",origin);
+      link.hash = new URLSearchParams({verify:token}).toString();
+      try {
+        await sendVerificationEmail({email,url:link.href,apiKey,from});
+      } catch (err) {
+        console.error("Registration verification email failed:",err);
+        return error(client,"帳號已建立，但確認信寄送失敗；請稍後重寄確認信");
+      }
+      send(client,{type:"registration-pending"});
     } finally {
       client.busy = false;
     }
@@ -85,6 +147,177 @@ export async function attachGame(server,filename) {
   const rooms = new Map();
   const matchWindow = 10000;
   let queue = null;
+  function requestGoogleNonce(client) {
+    if (client.room || client.busy) return error(client,"請先離開房間");
+    if (!googleClientId || !googleAuth) return error(client,"Google 登入尚未設定");
+    if (!allowAccountAttempt(client)) return error(client,"操作過多，請稍後再試");
+    client.googleNonce = randomBytes(32).toString("base64url");
+    client.googleNonceExpires = Date.now()+5*60*1000;
+    send(client,{type:"google-nonce",nonce:client.googleNonce});
+  }
+  async function googleLogin(client,{nonce,credential}) {
+    if (client.room || client.busy) return error(client,"請先離開房間");
+    const expectedNonce = client.googleNonce;
+    const expiresAt = client.googleNonceExpires;
+    client.googleNonce = null;
+    client.googleNonceExpires = 0;
+    if (!expectedNonce || expectedNonce!==nonce || Date.now()>expiresAt ||
+        typeof credential!=="string" || credential.length>8192)
+      return error(client,"Google 登入要求已失效，請重試");
+    if (!allowAccountAttempt(client)) return error(client,"操作過多，請稍後再試");
+    client.busy = true;
+    try {
+      let payload;
+      try {
+        const ticket = await googleAuth.verifyIdToken({idToken:credential,audience:googleClientId});
+        payload = ticket.getPayload();
+      } catch (err) {
+        console.error("Google ID token verification failed:",err.name);
+        return error(client,"Google 登入驗證失敗，請重試");
+      }
+      if (payload?.nonce!==nonce || payload.email_verified!==true ||
+          !validEmail(payload.email) || typeof payload.sub!=="string")
+        return error(client,"Google 帳戶資料無效，請重試");
+      const email = payload.email.toLowerCase();
+      const linkedEmail = await db.loginWithGoogle(email,payload.sub);
+      if (!linkedEmail) return error(client,"此 Google 帳戶無法連結，請使用原登入方式");
+      client.email = linkedEmail;
+      send(client,{type:"account",email:linkedEmail,stats:await stats(client),wallet:await wallet(client)});
+    } finally {
+      client.busy = false;
+    }
+  }
+  async function requestPasswordReset(client,{email}) {
+    if (client.room || client.busy) return error(client,"請先離開房間");
+    if (!validEmail(email)) return error(client,"請輸入有效 Email");
+    if (!allowAccountAttempt(client)) return error(client,"操作過多，請稍後再試");
+    const apiKey = process.env.RESEND_API_KEY;
+    const from = process.env.AUTH_EMAIL_FROM;
+    if (!apiKey || !from)
+      return error(client,"密碼重設服務尚未設定，請稍後再試");
+    let origin;
+    try {
+      origin = appOrigin();
+    } catch (err) {
+      console.error("Password reset app URL is invalid:",err.message);
+      return error(client,"密碼重設服務尚未正確設定");
+    }
+    client.busy = true;
+    try {
+      email = email.toLowerCase();
+      const token = randomBytes(32).toString("base64url");
+      const tokenHash = createHash("sha256").update(token).digest();
+      const requestedAt = Date.now();
+      let shouldSend;
+      try {
+        shouldSend = await db.createPasswordReset(
+          email,tokenHash,requestedAt+30*60*1000,requestedAt
+        );
+      } catch (err) {
+        console.error("Password reset request failed:",err);
+        return error(client,"目前無法處理密碼重設要求，請稍後再試");
+      }
+      if (shouldSend) {
+        const link = new URL("/",origin);
+        link.hash = new URLSearchParams({reset:token}).toString();
+        try {
+          await sendPasswordResetEmail({email,url:link.href,apiKey,from});
+        } catch (err) {
+          console.error("Password reset email delivery failed:",err);
+        }
+      }
+      send(client,{type:"password-reset-requested"});
+    } finally {
+      client.busy = false;
+    }
+  }
+  async function completePasswordReset(client,{token,password}) {
+    if (client.room || client.busy) return error(client,"請先離開房間");
+    if (typeof token!=="string" || !/^[A-Za-z0-9_-]{43}$/.test(token) ||
+        typeof password!=="string" || password.length<8 || password.length>128)
+      return error(client,"重設連結無效或密碼長度不正確");
+    if (!allowAccountAttempt(client)) return error(client,"操作過多，請稍後再試");
+    client.busy = true;
+    try {
+      const salt = randomBytes(16);
+      const hash = await derive(password,salt,64,{N:32768,maxmem:64*1024*1024});
+      const tokenHash = createHash("sha256").update(token).digest();
+      const email = await db.resetPassword(tokenHash,salt,hash,Date.now());
+      if (!email) return error(client,"重設連結無效或已過期，請重新申請");
+      for (const room of new Set([...rooms.values(),...(queue ? [queue] : [])])) {
+        if (Array.isArray(room.accounts))
+          room.accounts = room.accounts.map(account=>account===email ? null : account);
+      }
+      for (const session of sockets.sockets.sockets.values()) {
+        if (session.email!==email) continue;
+        session.email = null;
+        wallet(session).then(data=>send(session,{type:"account",email:null,wallet:data}))
+          .catch(err=>console.error("Password reset session logout failed:",err));
+      }
+      send(client,{type:"password-reset-complete"});
+    } finally {
+      client.busy = false;
+    }
+  }
+  async function requestEmailVerification(client,{email}) {
+    if (client.room || client.busy) return error(client,"請先離開房間");
+    if (!validEmail(email)) return error(client,"請輸入有效 Email");
+    if (!allowAccountAttempt(client)) return error(client,"操作過多，請稍後再試");
+    const apiKey = process.env.RESEND_API_KEY;
+    const from = process.env.AUTH_EMAIL_FROM;
+    if (!apiKey || !from) return error(client,"Email 寄送服務尚未設定，請稍後再試");
+    let origin;
+    try {
+      origin = appOrigin();
+    } catch (err) {
+      console.error("Email verification app URL is invalid:",err.message);
+      return error(client,"Email 驗證服務尚未正確設定");
+    }
+    client.busy = true;
+    try {
+      email = email.trim().toLowerCase();
+      const token = randomBytes(32).toString("base64url");
+      const requestedAt = Date.now();
+      let shouldSend;
+      try {
+        shouldSend = await db.createEmailVerification(
+          email,createHash("sha256").update(token).digest(),
+          requestedAt+24*60*60*1000,requestedAt
+        );
+      } catch (err) {
+        console.error("Email verification request failed:",err);
+        return error(client,"目前無法處理確認信要求，請稍後再試");
+      }
+      if (shouldSend) {
+        const link = new URL("/",origin);
+        link.hash = new URLSearchParams({verify:token}).toString();
+        try {
+          await sendVerificationEmail({email,url:link.href,apiKey,from});
+        } catch (err) {
+          console.error("Verification email delivery failed:",err);
+        }
+      }
+      send(client,{type:"verification-email-requested"});
+    } finally {
+      client.busy = false;
+    }
+  }
+  async function verifyEmailLink(client,{token}) {
+    if (client.room || client.busy) return error(client,"請先離開房間");
+    if (typeof token!=="string" || !/^[A-Za-z0-9_-]{43}$/.test(token))
+      return error(client,"確認連結無效或已過期，請重新寄送");
+    if (!allowAccountAttempt(client)) return error(client,"操作過多，請稍後再試");
+    client.busy = true;
+    try {
+      const email = await db.verifyEmail(
+        createHash("sha256").update(token).digest(),Date.now()
+      );
+      if (!email) return error(client,"確認連結無效或已過期，請重新寄送");
+      send(client,{type:"email-verified"});
+    } finally {
+      client.busy = false;
+    }
+  }
   function advance(room) {
     next(room).catch(err=>{
       console.error("Game advancement failed:",err);
@@ -189,7 +422,14 @@ export async function attachGame(server,filename) {
   }
   async function receive(c,msg) {
     const {type} = msg;
-    if (["login","register","logout"].includes(type)) return account(c,msg);
+    if (type==="register") return registerAccount(c,msg);
+    if (["login","logout"].includes(type)) return account(c,msg);
+    if (type==="google-nonce-request") return requestGoogleNonce(c);
+    if (type==="google-login") return googleLogin(c,msg);
+    if (type==="password-reset-request") return requestPasswordReset(c,msg);
+    if (type==="password-reset-complete") return completePasswordReset(c,msg);
+    if (type==="verification-email-request") return requestEmailVerification(c,msg);
+    if (type==="verify-email") return verifyEmailLink(c,msg);
     if (type==="leave") return leave(c);
     if (type==="cancel") {
       if (queue && c.room===queue) {
@@ -259,8 +499,6 @@ export async function attachGame(server,filename) {
     await next(room);
   }
 
-  const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || "")
-    .split(",").map(origin=>origin.trim()).filter(Boolean));
   const sockets = new Server(server,{
     path:"/table",serveClient:false,maxHttpBufferSize:4096,destroyUpgrade:false,
     cors:{

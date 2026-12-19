@@ -12,8 +12,10 @@
 2. 在 Render 從此 GitHub repository 建立 Blueprint，依 `render.yaml` 建立服務，並設定 `DATABASE_URL` 為 Neon 連線字串。
 3. Render 部署完成後，複製服務網址。將 `ALLOWED_ORIGINS` 設為 Vercel 網站的完整來源，例如 `https://your-game.vercel.app`，不要加路徑或結尾斜線。
 4. 在 Vercel 匯入同一 repository，設定 `VITE_SERVER_URL` 為 Render 服務網址（例如 `https://bangbangbang-game-server.onrender.com`），再部署或重新部署前端。
+5. 註冊 Email 確認及密碼重設都需要寄信：在 Resend 驗證寄件網域並建立 API key，再於 Render 設定 `RESEND_API_KEY` 和 `AUTH_EMAIL_FROM`（已驗證的寄件地址）。`PUBLIC_APP_URL` 必須是列在 `ALLOWED_ORIGINS` 中的 HTTPS 網站來源。
+6. 要啟用 Google 登入，在 Google Cloud 建立 Web OAuth client，將 Vercel 網站來源加入「Authorized JavaScript origins」，並把同一個 Client ID 設為 Render 的 `GOOGLE_CLIENT_ID` 及 Vercel 的 `VITE_GOOGLE_CLIENT_ID`，然後重新部署兩邊。此流程不需 Client Secret；伺服器會驗證 Google ID token 和一次性 nonce。
 
-`/health` 是 Render 健康檢查端點。Render Free 閒置 15 分鐘會休眠，重新喚醒可能需約一分鐘；休眠或重新部署會中斷進行中的房間，但 Neon 內已保存的帳號資料不會因此消失。Neon Free 資料庫閒置時會暫停計算資源，首次查詢可能有延遲。既有本機 SQLite 資料不會自動搬到 Neon；雲端資料庫會從空資料開始。
+`/health` 是 Render 健康檢查端點。Render Free 閒置 15 分鐘會休眠，重新喚醒可能需約一分鐘；休眠或重新部署會中斷進行中的房間，但 Neon 內已保存的帳號資料不會因此消失。Neon Free 資料庫閒置時會暫停計算資源，首次查詢可能有延遲。既有本機 SQLite 資料不會自動搬到 Neon；新建的 Neon 資料庫會從空資料開始，既有 Neon 帳號及戰績則會保留並套用相容的資料庫遷移。
 
 ### 主選單與連線
 
@@ -22,8 +24,8 @@
 - 沙漠首頁展示自然站立的角色。初始角色為白色，沒有帽子、衣服或配飾。暱稱、音效、畫質和減少動作設定儲存在目前瀏覽器。
 - 隨機對戰及好友房均在結算時派發金幣：冠軍 50、第二名（最後出局）10、第三名 0。提前離開不獲獎。
 - 「時裝店」有帽子、頸巾、眼鏡、上衣及膚色共 31 款。上下滑動商品方格，點選試穿，左右拖動角色旋轉預覽。確認購買後直接穿戴。「背包」可切換或卸下已購時裝，每類同時穿戴一件，卸下膚色即恢復白色。造型同步至牌桌及勝利舞台。
-- 金幣、已購時裝及穿戴狀態由伺服器保存在同一 SQLite 資料庫，帳號與訪客分開。訪客靠目前瀏覽器的本機識別碼取回背包，清除網站資料會失去存取權，登入不會自動合併。
-- 免登入可遊玩，訪客戰績只存於本機。以 Email 和密碼註冊或登入後，完成對局會累計至該伺服器的帳號。登入維持至登出、重新整理或斷線，未提供信箱驗證或密碼重設。伺服器在使用者家目錄的 `.bangbangbang.sqlite` 保存 Email、加鹽 scrypt 密碼雜湊及戰績。房間僅保存在記憶體。
+- 金幣、已購時裝及穿戴狀態由伺服器保存在同一資料庫（本機使用 SQLite，Render 部署使用 Neon PostgreSQL），帳號與訪客分開。訪客靠目前瀏覽器的本機識別碼取回背包，清除網站資料會失去存取權，登入不會自動合併。
+- 免登入可遊玩，訪客戰績只存於本機。註冊需設定唯一帳號名稱、密碼及 Email；Email 只用於 24 小時有效的確認連結，確認前不能使用帳號登入。舊版已存在帳號會保留並視為已確認；舊帳號仍可用原 Email 登入。確認後可用帳號／密碼或同 Email 的 Google 登入，Google 登入只連結已確認的既有帳號，不會略過註冊。啟用 Resend 後可透過一次性、30 分鐘有效的 Email 連結重設密碼；Token 只以雜湊形式儲存。本機伺服器會在使用者家目錄的 `.bangbangbang.sqlite` 保存 Email、帳號名稱、加鹽 scrypt 密碼雜湊及戰績；Render 部署則使用 Neon PostgreSQL。房間僅保存在記憶體。
 - `npm run build` 後用 `npm start` 啟動建置版，預設 `127.0.0.1:4173` 僅限本機。要給同一可信局域網的朋友試玩，可在 PowerShell 執行 `$env:HOST='0.0.0.0'; npm start`，以主機的區域網路 IP 開啟遊戲再複製邀請連結。未加密的 LAN 測試請使用訪客。對外部署請使用 HTTPS，反向代理保留 Host 並支援 `/table/` 的 Socket.IO 輪詢及 WebSocket；不要公開 Vite 開發伺服器。
 - 伺服器負責洗牌、彈巢、回合及結算。每人只收到自己的手牌和透視結果。行動倒數 30 秒，逾時自動開槍；回合結束棄牌另計 10 秒，逾時優先棄掉正在預覽的牌，否則從左起棄牌。
 

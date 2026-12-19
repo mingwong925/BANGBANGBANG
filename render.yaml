@@ -13,3 +13,11 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      - key: PUBLIC_APP_URL
+        value: https://bangbangbang-five.vercel.app
+      - key: RESEND_API_KEY
+        sync: false
+      - key: AUTH_EMAIL_FROM
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false

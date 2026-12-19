@@ -310,6 +310,12 @@ async function init() {
       return;
     }
     if (msg.type==="account") return menu.account(msg);
+    if (msg.type==="google-nonce") return menu.googleNonce(msg);
+    if (msg.type==="registration-pending") return menu.registrationPending();
+    if (msg.type==="verification-email-requested") return menu.verificationRequested();
+    if (msg.type==="email-verified") return menu.emailVerified();
+    if (msg.type==="password-reset-requested") return menu.passwordResetRequested();
+    if (msg.type==="password-reset-complete") return menu.passwordResetComplete();
     if (msg.type==="queue") return menu.queue(msg);
     if (msg.type==="cancelled") return menu.page("home");
     if (msg.type==="wallet") return menu.wallet(msg);
@@ -352,6 +358,7 @@ async function init() {
     socket.io.reconnection(false);
     progress.value = 5;
     send({type:"inventory"});
+    menu.verifyEmailIfPending();
     $("loading").hidden = true;
   });
   socket.on("connect_error",err=>{
