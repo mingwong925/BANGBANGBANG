@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>荒野牌局 · BANG BANG BANG</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body class="outside">
+  <canvas id="scene-3d" aria-label="西部小鎮牌桌"></canvas>
+  <main id="saloon">
+    <div id="balance" aria-label="金幣"><b class="coin">★</b><span id="coins">0</span></div>
+    <section id="home">
+      <button data-page="account" id="identity">訪客 · 登入</button>
+      <div class="mast"><small>★　荒 野 牌 局　★</small><h1>BANG<span>!</span> BANG<span>!</span> BANG<span>!</span></h1></div>
+      <div class="rail left">
+        <button data-page="shop"><svg viewBox="0 0 32 32"><path d="M4 15v13h24V15H4Zm4 3h8v6H8Zm11 0h5v10h-5ZM6 4h20l4 8q-3 5-7 1-4 4-7 0-4 4-7 0-4 4-7-1Z" fill-rule="evenodd"/></svg>時裝店</button>
+        <button data-page="bag"><svg viewBox="0 0 32 32"><path d="M11 7V3h10v4h-3V6h-4v1ZM4 16Q4 8 12 8h8q8 0 8 8v12H4Zm5 2v8h14v-8Zm2 2h10v2H11Z" fill-rule="evenodd"/></svg>背包</button>
+        <button data-page="wardrobe"><svg viewBox="0 0 32 32"><circle cx="16" cy="10" r="7"/><path d="M4 28Q4 18 16 18T28 28Z"/></svg>暱稱</button>
+      </div>
+      <div class="rail right">
+        <button data-page="records"><svg viewBox="0 0 32 32"><path d="M8 4h16v3h6q0 11-9 11l-3 3v4h5v3H9v-3h5v-4l-3-3Q2 18 2 7h6Zm0 6H5q1 5 4 5Zm16 0-1 5q3 0 4-5Z" fill-rule="evenodd"/></svg>戰績</button>
+        <button data-page="options"><svg viewBox="0 0 32 32"><path d="M4 8h24M4 16h24M4 24h24" stroke="currentColor" stroke-width="3"/><circle cx="11" cy="8" r="4"/><circle cx="21" cy="16" r="4"/><circle cx="12" cy="24" r="4"/></svg>設定</button>
+      </div>
+      <nav>
+        <button class="gold" id="quick">隨機對戰 <small>快速配對 · 3 人</small></button>
+        <button class="ruby" data-page="rooms">好友房間 <small>連線對戰</small></button>
+      </nav>
+    </section>
+    <section id="queue" class="panel" hidden>
+      <small>★　MATCHMAKING　★</small><h2>正在尋找對手</h2>
+      <strong id="queue-clock"></strong>
+      <p id="queue-count"></p>
+      <p>滿 3 人立即開局，倒數結束自動補位。</p>
+      <button id="cancel-queue">取消配對</button>
+    </section>
+    <section id="boutique" hidden>
+      <div id="turn-model" role="slider" tabindex="0" aria-label="左右滑動旋轉角色" aria-valuemin="0" aria-valuemax="360" aria-valuenow="0">↶　左右滑動旋轉　↷</div>
+      <button data-page="home" id="store-back">‹ 主選單</button>
+      <div id="store-sheet">
+        <div class="switch"><button data-page="shop">時裝店</button><button data-page="bag">我的背包</button></div>
+        <div id="filters"></div>
+        <div id="items"></div>
+        <div id="checkout"><span id="price"></span><button id="purchase" class="gold"></button></div>
+      </div>
+    </section>
+    <section id="wardrobe" hidden>
+      <div class="mast"><small>★　個 人 資 料　★</small><h2>更改暱稱</h2></div>
+      <div class="panel dresser">
+        <label>暱稱 <input id="nickname" maxlength="10" autocomplete="nickname"></label>
+        <button class="gold" id="save-look">儲存暱稱</button>
+      </div>
+    </section>
+    <section id="rooms" class="panel" hidden>
+      <small>★　PRIVATE TABLE　★</small><h2>好友房間</h2>
+      <p>最多 3 人，開局時自動補位。</p>
+      <button class="gold" id="create-room">建立房間</button>
+      <form id="join"><input id="code" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="6 位房號" aria-label="房號" required><button class="ruby">加入</button></form>
+      <button data-page="home">返回主選單</button>
+    </section>
+    <section id="lobby" class="panel" hidden>
+      <small>★　房 間 號 碼　★</small><h2 id="room-number"></h2>
+      <ol id="seats"></ol>
+      <button id="copy">複製邀請連結</button>
+      <input id="invite" aria-label="邀請連結" readonly hidden>
+      <p>朋友需連到同一伺服器。開始時自動補位。</p>
+      <button class="gold" id="begin">開始對局</button>
+      <button id="leave">離開房間</button>
+    </section>
+    <section id="options" class="panel" hidden>
+      <small>★　SETTINGS　★</small><h2>影音設定</h2>
+      <label>遊戲音效 <input id="sounds" type="checkbox" checked></label>
+      <label class="volume"><input id="effects-volume" aria-label="音效音量" type="range" min="0" max="100" value="100"><output for="effects-volume" id="effects-percent"></output></label>
+      <label>背景音樂 <input id="music" type="checkbox" checked></label>
+      <label class="volume"><input id="music-volume" aria-label="音樂音量" type="range" min="0" max="100" value="100"><output for="music-volume" id="music-percent"></output></label>
+      <label>畫面品質 <select id="quality"><option value="2">高清</option><option value="1">省電</option></select></label>
+      <label>減少動態效果 <input type="checkbox" id="gentle"></label>
+      <button class="gold" data-page="home">完成</button>
+    </section>
+    <section id="records" class="panel" hidden>
+      <small>★　HALL OF FAME　★</small><h2>我的戰績</h2>
+      <p id="record-scope"></p><div id="totals"></div>
+      <button class="gold" data-page="home">返回主選單</button>
+    </section>
+    <section id="account" class="panel" hidden>
+      <small>★　PLAYER CLUB　★</small><h2>玩家帳號</h2>
+      <p id="account-note"></p>
+      <form id="credentials">
+        <input type="email" id="email" autocomplete="email" placeholder="Email" aria-label="Email" maxlength="254" required>
+        <input type="password" id="password" autocomplete="current-password" placeholder="密碼（至少 8 字）" aria-label="密碼" minlength="8" maxlength="128" required>
+        <button class="gold" value="login">登入</button><button value="register">註冊</button>
+      </form>
+      <button id="logout" hidden>登出</button>
+      <button data-page="home">返回主選單</button>
+    </section>
+    <output id="notice" role="status"></output>
+  </main>
+  <div id="table-ui">
+  <div id="victory" aria-hidden="true"><strong>WINNER</strong></div>
+  <div id="impact" aria-hidden="true"></div>
+  <div id="spectator" class="pill" role="status">已出局　·　觀戰中</div>
+  <header>
+    <div class="pill"><svg width="30" height="24" viewBox="0 0 40 30" fill="#ffcd78"><path d="M9 16 Q11 0 16 4 Q20 7 24 4 Q29 0 31 16 Q20 20 9 16 M2 13 Q20 26 38 13 C43 26 -3 30 2 13"/></svg><b id="turn-order"></b></div>
+    <div class="pill turn"><span id="timer"></span><b id="status" role="status"></b></div>
+    <button class="pill" id="menu" aria-label="對局紀錄與設定">☰</button>
+  </header>
+  <div id="players"></div>
+  <div id="targets"></div>
+  <aside class="pill">
+    <div id="chambers"></div>
+    <small id="chamber-note"></small>
+  </aside>
+  <div id="hand"></div>
+  <div id="hand-note"></div>
+  <button class="gold" id="shoot"></button>
+  <button id="exit-result">主選單</button>
+  <div id="summary"></div>
+  <dialog id="details">
+    <form method="dialog"><button class="close" aria-label="關閉">×</button></form>
+    <h2>對局紀錄</h2>
+    <p id="action-note"></p>
+    <ol id="log"></ol>
+    <button id="sound">音效：開</button>
+    <button id="music-toggle">音樂：開</button>
+    <button id="quit">離開對局</button>
+  </dialog>
+  <dialog id="preview">
+    <canvas width="300" height="300" aria-hidden="true"></canvas>
+    <h2></h2><p></p>
+    <small hidden>倒數結束時若仍在預覽，會自動棄掉這張牌，不觸發效果。</small>
+    <form method="dialog"><button>取消</button><button class="gold" id="use">使用</button></form>
+  </dialog>
+  </div>
+  <div id="loading" role="status">
+    <div class="loading-west">
+      <small>★　荒 野 牌 局　★</small>
+      <strong>BANG! BANG! BANG!</strong>
+      <div class="loading-star" aria-hidden="true">★</div>
+      <progress id="load-progress" max="5" value="0" aria-label="載入進度"></progress>
+      <div id="load-step">正在準備西部小鎮…</div>
+    </div>
+  </div>
+  <script type="module" src="./game.js"></script>
+</body>
+</html>

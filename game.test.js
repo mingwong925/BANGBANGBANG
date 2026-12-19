@@ -1,0 +1,246 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { io } from "socket.io-client";
+import { attachGame } from "./server.js";
+import { Match } from "./match.js";
+import { catalog } from "./fashion.js";
+
+const seats = ["A","B","C"].map(name=>({name}));
+
+test("only the viewer sees their cards and peek, until a reroll",()=>{
+  const game = new Match(seats);
+  game.actor.hand = ["peek","rapid","rapid","reroll"];
+  for (let i=0;i<3;i++) assert.ok(game.act({action:"play",index:0}));
+  assert.equal(game.view(0).bullet,game.bullet);
+  assert.equal(game.view(1).bullet,null);
+  assert.deepEqual(game.view(2).players[0].hand,[null]);
+  assert.ok(game.act({action:"play",index:0}));
+  assert.equal(game.view(0).bullet,null);
+  assert.equal(game.shots,3);
+});
+
+test("stack survives reversal, hit stops shots and deals with elimination",()=>{
+  const game = new Match(seats);
+  game.bullet = 1;
+  for (const card of ["draw","reverse","draw","aim"]) {
+    game.actor.hand = [card];
+    assert.ok(game.act({action:"play",index:0}));
+  }
+  assert.equal(game.act({action:"target",target:2}),false);
+  assert.ok(game.act({action:"target",target:1}));
+  const shot = game.frames.find(frame=>frame[0].kind==="shoot")[0];
+  assert.equal(shot.state.shots,3);
+  assert.equal(shot.count,2);
+  assert.equal(game.players[1].alive,false);
+  assert.equal(game.players[1].place,3);
+  assert.equal(game.pending,1);
+  assert.equal(game.frames.filter(f=>f[0].kind==="load").length,2);
+  game.bullet = game.chamber;
+  game.shoot(0);
+  assert.equal(game.players[0].place,2);
+  assert.equal(game.players[2].alive,true);
+});
+
+test("four cards remain playable until end of turn; discarding does not apply a card",()=>{
+  const game = new Match(seats);
+  game.players[1].hand = ["peek","aim","reverse"];
+  game.actor.hand = ["skip"];
+  game.act({action:"play",index:0});
+  assert.equal(game.actor.hand.length,4);
+  assert.equal(game.phase,"action");
+  game.bullet = 4;
+  game.act({action:"shoot"});
+  assert.equal(game.remaining,10000);
+  assert.equal(game.phase,"discard");
+  assert.equal(game.act({action:"play",index:2}),false);
+  game.act({action:"discard",index:2});
+  assert.equal(game.current,2);
+  assert.equal(game.direction,1);
+  assert.equal(game.players[1].hand.length,3);
+});
+
+test("guest and account join one room, receive private views, finish with NPC and retain stats",{timeout:60000},async t=>{
+  const server = createServer();
+  attachGame(server,":memory:");
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  const clients = seats.slice(0,2).map(()=>io(`http://127.0.0.1:${server.address().port}`,{
+    path:"/table",forceNew:true,reconnection:false
+  }));
+  t.after(()=>{
+    for (const c of clients) c.disconnect();
+    server.close();
+  });
+  const [a,b] = clients;
+  const request = async (client,data)=>{
+    const response = once(client,"message");
+    client.send(data);
+    return (await response)[0];
+  };
+  const credentials = {email:"sample@example.invalid",password:"test-only-password"};
+  assert.equal((await request(a,{type:"register",...credentials})).stats.games,0);
+  const {code} = await request(a,{type:"create",...seats[0]});
+  const joined = once(a,"message");
+  const lobby = await request(b,{type:"join",code,...seats[1]});
+  await joined;
+  assert.equal(lobby.members.length,2);
+  assert.equal(lobby.host,false);
+  const results = clients.map((client,id)=>new Promise((resolve,reject)=>{
+    function handle(msg) {
+      try {
+        if (msg.type==="start") return;
+        assert.ok(msg.state.players[2].name);
+        assert.ok(msg.state.players.every(p=>!("bot" in p) && !("level" in p)));
+        assert.ok(msg.state.players[1-id].hand.every(card=>card===null));
+        if (msg.type==="frame") client.send({type:"ready",seq:msg.seq});
+        else if (msg.state.phase==="ended") {
+          client.off("message",handle);
+          resolve(msg);
+        } else if (msg.state.current===id) {
+          client.send({type:"act",seq:msg.seq,action:msg.state.phase==="discard" ? "discard" : "shoot",index:0});
+        }
+      } catch (err) { reject(err); }
+    }
+    client.on("message",handle);
+  }));
+  a.send({type:"start"});
+  const [host,guest] = await Promise.all(results);
+  assert.equal(host.stats.games,1);
+  for (const [i,msg] of [host,guest].entries()) {
+    const player = msg.state.players[i];
+    assert.equal(msg.place,player.alive ? 1 : player.place);
+    assert.equal(msg.wallet.coins,[50,10,0][msg.place-1]);
+  }
+  assert.equal(guest.stats,null);
+  assert.equal(host.state.turn,guest.state.turn);
+  assert.equal(host.state.players.filter(p=>p.alive).length,1);
+  a.send({type:"leave"});
+  await request(a,{type:"logout"});
+  const login = await request(a,{type:"login",...credentials});
+  assert.deepEqual(login.stats,host.stats);
+  assert.deepEqual(login.wallet,host.wallet);
+});
+
+test("random matchmaking starts early, cancels and fills seats with dressed opponents at 10s",{timeout:20000},async t=>{
+    const server = createServer();
+    attachGame(server,":memory:");
+    server.listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const clients = seats.map(()=>io(`http://127.0.0.1:${server.address().port}`,{
+      path:"/table",forceNew:true,reconnection:false
+    }));
+    t.after(()=>{
+      for (const c of clients) c.disconnect();
+      server.close();
+    });
+    const wait = (c,type)=>new Promise(resolve=>{
+      function receive(msg) {
+        if (msg.type!==type) return;
+        c.off("message",receive);
+        resolve(msg);
+      }
+      c.on("message",receive);
+    });
+    const join = i=>clients[i].send({type:"random",...seats[i]});
+    const first = Date.now();
+    const games = clients.map(c=>wait(c,"frame"));
+    clients.forEach((_,i)=>join(i));
+    const frames = await Promise.all(games);
+    assert.ok(Date.now()-first<5000);
+    for (const frame of frames) assert.deepEqual(frame.state.players.map(p=>p.name).sort(),["A","B","C"]);
+    clients.forEach(c=>c.send({type:"leave"}));
+    const [a,b] = clients;
+    const queued = wait(a,"queue");
+    join(0);
+    assert.equal((await queued).count,1);
+    const cancelled = wait(a,"cancelled");
+    a.send({type:"cancel"});
+    await cancelled;
+    const start = Date.now();
+    const deal = wait(b,"frame");
+    join(1);
+    const {state} = await deal;
+    assert.ok(Date.now()-start>=9950 && Date.now()-start<13000);
+    assert.ok(state.players.some(p=>p.name==="B"));
+    for (const player of state.players.filter(p=>p.name!=="B")) {
+      assert.ok(catalog.some(item=>item.slot==="shirt" && item.id===player.equipped.shirt));
+    }
+    assert.equal(new Set(state.players.map(p=>p.name)).size,3);
+    assert.ok(state.players.every(p=>!("bot" in p) && !("level" in p)));
+  });
+
+test("different skill levels choose different cards without peeking at hidden rounds",()=>{
+    const game = new Match(seats);
+    game.actor.hand = ["skip","aim","peek"];
+    assert.deepEqual(game.botAction(0),{action:"shoot"});
+    assert.deepEqual(game.botAction(1),{action:"play",index:2});
+    game.actor.knows = true;
+    game.bullet = game.chamber;
+    assert.equal(game.botAction(1).index,0);
+    assert.equal(game.botAction(2).index,1);
+  });
+
+test("first earns 50, second 10, third 0; purchases persist and equipment is server-owned",{timeout:10000},async t=>{
+  const server = createServer();
+  attachGame(server,":memory:");
+  server.listen(0,"127.0.0.1");
+  await once(server,"listening");
+  const connect = id=>io(`http://127.0.0.1:${server.address().port}`,{
+    path:"/table",auth:{guest:String(id).repeat(48)},forceNew:true,reconnection:false
+  });
+  const clients = seats.map((_,i)=>connect(i));
+  t.after(()=>{
+    for (const client of clients) client.disconnect();
+    server.close();
+  });
+  const request = async (client,data)=>{
+    const response = once(client,"message");
+    client.send(data);
+    return (await response)[0];
+  };
+  const host = clients[0];
+  const {code,members} = await request(host,{type:"create",...seats[0],hat:1,tint:2,equipped:{skin:"mint"}});
+  assert.deepEqual(members[0],{name:"A",equipped:{}});
+  for (let i=1;i<3;i++) {
+    const updates = clients.slice(0,i).map(c=>once(c,"message"));
+    await request(clients[i],{type:"join",code,...seats[i]});
+    await Promise.all(updates);
+  }
+  const results = clients.map((client,id)=>new Promise(resolve=>{
+    function handle(msg) {
+      if (msg.type==="frame") client.send({type:"ready",seq:msg.seq});
+      if (msg.type!=="state") return;
+      if (msg.state.phase==="ended") {
+        client.off("message",handle);
+        resolve(msg);
+      } else if (msg.state.current===id) {
+        client.send({type:"act",seq:msg.seq,action:msg.state.phase==="discard" ? "discard" : "shoot",index:0});
+      }
+    }
+    client.on("message",handle);
+  }));
+  host.send({type:"start"});
+  const final = await Promise.all(results);
+  const winner = final.findIndex((msg,i)=>msg.state.players[i].alive);
+  assert.equal(final[winner].earned,50);
+  const ranked = [...final].sort((a,b)=>a.place-b.place);
+  assert.deepEqual(ranked.map(msg=>msg.earned),[50,10,0]);
+  assert.deepEqual(ranked.map(msg=>msg.wallet.coins),[50,10,0]);
+  clients.forEach(c=>c.send({type:"leave"}));
+  const c = clients[winner];
+  assert.equal((await request(c,{type:"buy",id:"denim"})).type,"error");
+  const purchase = await request(c,{type:"buy",id:"mint"});
+  assert.deepEqual(purchase.data,{coins:20,owned:["mint"],equipped:{skin:"mint"}});
+  assert.equal((await request(c,{type:"buy",id:"mint"})).type,"error");
+  assert.deepEqual((await request(c,{type:"unequip",id:"mint"})).data,{coins:20,owned:["mint"],equipped:{}});
+  assert.deepEqual((await request(c,{type:"equip",id:"mint"})).data,purchase.data);
+  assert.equal((await request(c,{type:"equip",id:"honey"})).type,"error");
+  c.disconnect();
+  const again = connect(winner);
+  clients.push(again);
+  assert.deepEqual((await request(again,{type:"inventory"})).data,purchase.data);
+  const lobby = await request(again,{type:"create",...seats[winner],equipped:{shirt:"denim"}});
+  assert.deepEqual(lobby.members[0].equipped,{skin:"mint"});
+});

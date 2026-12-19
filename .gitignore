@@ -1,0 +1,23 @@
+node_modules/
+dist/
+.godot/
+.vscode/
+*.blend1
+*.import
+/BANGBANGBANG-Play.zip
+/BANGBANGBANG-Source.zip
+/assets/western-saloon*
+/assets/models/*
+!/assets/models/dealer.blend
+!/assets/models/dealer.fbx
+!/assets/models/dealer.glb
+!/assets/models/sundown.blend
+!/assets/models/sundown.glb
+/assets/textures/
+/assets/spaghetti-western.ogg
+/assets/dusty-veranda.wav
+/FBX/*
+!/FBX/角色.fbx
+!/FBX/角色.zip
+/REF/*
+!/REF/獨立生成場景,不要人及桌面,只要場景參考圖.,用於 BLENDE 935482528 R7f.png

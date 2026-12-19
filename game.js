@@ -1,0 +1,368 @@
+import { createScene } from "./toy-scene.js";
+import { drawCardIcon } from "./card-icons.js";
+import { saloon } from "./saloon.js";
+import { catalog } from "./fashion.js";
+import { io } from "socket.io-client";
+
+const CARD_INFO = {
+  skip: { name: "跳過", ink: "#326b37", description: "跳過自己的開槍回合" },
+  peek: { name: "透視", ink: "#006b71", description: "只讓你看到子彈的確切位置" },
+  aim: { name: "對人開槍", ink: "#b12422", description: "選一名玩家承受本次所有槍數，命中即停" },
+  draw: { name: "加一槍", ink: "#ac4a09", description: "跳過自己，下次開槍多一槍。可累積至 6 槍，跳過、反轉、重置不清除" },
+  rapid: { name: "連射", ink: "#a12660", description: "本回合增加一槍，最多三槍" },
+  reverse: { name: "反轉", ink: "#2857a0", description: "反轉順序並立即結束自己的回合；剩兩人時跳過自己" },
+  reroll: { name: "重置", ink: "#754195", description: "重置指針並重新放置子彈" },
+  steal: { name: "偷牌", ink: "#203251", description: "隨機拿走一名玩家的一張手牌，可立即使用" }
+};
+for (const [icon,info] of Object.entries(CARD_INFO)) info.icon = icon;
+const $ = id => document.getElementById(id);
+const preview = $("preview"), details = $("details"), use = $("use");
+
+
+
+function hitEffect(localHit) {
+  const canvas = $("scene-3d");
+  const reduced = document.body.classList.contains("gentle") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  $("impact").animate([
+    {opacity:reduced ? .35 : localHit ? 1 : .75},
+    {opacity:0}
+  ],{duration:320,easing:"ease-out"});
+  canvas.animate([
+    {filter:"grayscale(0) contrast(1.12) brightness(1)",offset:0},
+    {filter:"grayscale(1) contrast(1.2) brightness(.85)",offset:.32},
+    {filter:"grayscale(1) contrast(1.06) brightness(.82)",offset:.56}
+  ],{duration:900});
+  if (reduced) return;
+  const strength = localHit ? 1 : .55;
+  canvas.animate([[0,0],[-1,.7],[.9,-.6],[-.65,-.4],[.5,.35],[-.3,.2],[.15,-.1],[0,0]]
+    .map(([x,y])=>({transform:`translate(${x*strength}%,${y*strength}%) scale(1.025)`})),
+    {duration:310});
+}
+
+function confetti() {
+  const victory = $("victory");
+  if (victory.querySelector("i")) return;
+  const colors = ["#ffc735","#f85541","#50e4c6","#fff4cc","#a988ff","#ff84b7"];
+  for (let i=0;i<90;i++) {
+    const piece = document.createElement("i");
+    piece.style.left = `${Math.random()*100}%`;
+    piece.style.background = colors[i%colors.length];
+    piece.style.animationDuration = `${2.6+Math.random()*2.4}s`;
+    piece.style.animationDelay = `${-Math.random()*5}s`;
+    piece.style.setProperty("--drift",`${Math.random()*24-12}vw`);
+    victory.append(piece);
+  }
+}
+
+async function init() {
+  const progress = $("load-progress");
+  const step = $("load-step");
+  const scene = await createScene(()=>{
+    progress.value++;
+    step.textContent = progress.value===3 ? "正在佈置牌桌…" : `載入場景與角色　${progress.value} / 3`;
+  });
+  progress.value = 4;
+  step.textContent = "正在連接遊戲伺服器…";
+  let guest = localStorage.getItem("guestWallet");
+  if (!guest) {
+    guest = Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,"0")).join("");
+    localStorage.setItem("guestWallet",guest);
+  }
+  const socket = io({path:"/table",reconnection:false,autoConnect:false,auth:{guest}});
+  function send(data) {
+    if (!socket.connected) return failure("無法連接遊戲伺服器");
+    socket.emit("message",data);
+  }
+  const menu = saloon(scene,send);
+  let state,seat,seq,timer,deadline;
+  let randomMatch = false,playing = false,epoch = 0;
+  const local = id => (id-seat+3)%3;
+  const remote = id => (id+seat)%3;
+  const name = id => id===0 ? "你" : state.players[id].name;
+  const discard = ()=>state.current===0 && state.phase==="discard";
+  const choices = card=>[1,2].filter(i=>state.players[i].alive &&
+    (card!=="steal" || state.players[i].hand.length));
+  function log(message) {
+    const item = document.createElement("li");
+    item.textContent = message;
+    $("log").prepend(item);
+    if ($("log").children.length>18) $("log").lastChild.remove();
+  }
+  function failure(message) {
+    clearInterval(timer);
+    preview.close();
+    details.close();
+    $("loading").hidden = false;
+    const retry = document.createElement("button");
+    retry.className = "gold";
+    retry.textContent = "重新連線";
+    retry.onclick = ()=>location.reload();
+    $("loading").replaceChildren(message,retry);
+  }
+  function reset() {
+    epoch++;
+    clearInterval(timer);
+    playing = false;
+    preview.close();
+    details.close();
+    for (const id of ["impact","scene-3d","status"]) $(id).getAnimations().forEach(a=>a.cancel());
+    document.body.className = $("gentle").checked ? "gentle" : "";
+    scene.reset();
+    $("log").replaceChildren();
+  }
+  function exit(replay) {
+    const returnToLobby = replay && !randomMatch;
+    reset();
+    if (returnToLobby) send({type:"lobby"});
+    else {
+      send({type:"leave"});
+      menu.page("home");
+      if (replay) $("quick").click();
+    }
+  }
+  $("menu").onclick = ()=>details.showModal();
+  $("quit").onclick = $("exit-result").onclick = ()=>exit(false);
+  $("shoot").onclick = ()=>state.phase==="ended" ? exit(true) : act("shoot");
+  $("scene-3d").onclick = e=>{
+    if (!playing || state?.phase!=="target") return;
+    const id = scene.pickSeat(e.clientX,e.clientY);
+    $("targets").querySelector(`[data-seat="${id}"]`)?.click();
+  };
+  function act(action,index,target) {
+    send({type:"act",seq,action,index,target:target===undefined ? undefined : remote(target)});
+    $("shoot").disabled = true;
+    document.querySelectorAll("#hand button,#targets button").forEach(b=>b.disabled=true);
+  }
+  function showCard(index) {
+    const card = state.players[0].hand[index];
+    const info = CARD_INFO[card];
+    const ctx = preview.querySelector("canvas").getContext("2d");
+    ctx.setTransform(3,0,0,3,0,0);
+    ctx.clearRect(0,0,100,100);
+    drawCardIcon(ctx,card,info.ink);
+    preview.querySelector("h2").style.color = info.ink;
+    preview.querySelector("h2").textContent = info.name;
+    preview.querySelector("p").textContent = info.description;
+    preview.querySelector("small").hidden = !discard();
+    const order = seq;
+    if (discard()) send({type:"preview",index,seq});
+    preview.onclose = ()=>{
+      if (playing && order===seq && discard()) send({type:"preview",index:0,seq});
+    };
+    use.textContent = discard() ? `棄掉 (${$("timer").textContent})` : "使用";
+    use.onclick = e=>{
+      e.preventDefault();
+      preview.close();
+      if (order!==seq) return;
+      if (discard()) return act("discard",index);
+      act("play",index);
+    };
+    preview.showModal();
+  }
+  function chambers() {
+    const {chamber,bullet,pending} = state;
+    $("chambers").replaceChildren();
+    scene.alignCylinder(chamber,bullet ?? 0);
+    for (let i=0;i<6;i++) {
+      const cell = document.createElement("div");
+      cell.className = "chamber";
+      if (chamber===i) cell.classList.add("current");
+      if (bullet===i) cell.classList.add("loaded","peek-mark");
+      cell.textContent = i+1;
+      $("chambers").append(cell);
+    }
+    $("chamber-note").textContent = `目前 ${chamber+1} · 子彈 ${bullet===null ? "?" : bullet+1}${pending>1 ? ` · ${pending} 槍` : ""}`;
+  }
+  function render(cue="") {
+    const {players,current,shots,turn,phase} = state;
+    const ended = phase==="ended";
+    const mine = !cue && !ended && current===0;
+    const choosing = mine && phase==="target";
+    const dropping = mine && discard();
+    const action = mine && !choosing && !dropping;
+    const [me] = players;
+    document.body.classList.toggle("spectating",!me.alive && !ended);
+    document.body.classList.toggle("animating",!!cue);
+    document.body.classList.toggle("finished",ended);
+    document.body.classList.toggle("choosing",choosing);
+    document.body.classList.toggle("discarding",dropping);
+    $("turn-order").textContent = `回合 ${turn}`;
+    $("status").textContent = cue || (ended ? `${name(players.findIndex(p=>p.alive))} 獲勝` :
+      choosing ? "請選擇對手" : dropping ? "回合結束 · 請棄牌" :
+      mine ? "輪到你行動" : `${name(current)}${phase==="discard" ? " 棄牌中" : " 行動中"}`);
+    $("shoot").disabled = !(action || ended);
+    $("shoot").textContent = ended ? (randomMatch ? "再配一局" : "返回房間") :
+      shots>1 ? `對自己開槍（${shots} 槍）` : "對自己開槍";
+    $("action-note").textContent = `牌堆剩 ${state.deck} 張 · ${state.direction===1 ? "順時針" : "逆時針"}`;
+    $("hand-note").textContent = cue || !me.alive || ended ? "" :
+      choosing ? "請選擇對手" : dropping ? `選 ${me.hand.length-3} 張棄掉 · 不觸發效果` :
+      mine ? `${me.hand.length ? "點牌查看" : "沒有手牌"} · 回合結束最多留 3 張` : "等待你的回合";
+    chambers();
+    $("players").replaceChildren();
+    players.slice(1).forEach((p,i)=>{
+      const label = document.createElement("article");
+      label.className = "player-card";
+      if (current===i+1 && !ended) label.classList.add("active");
+      if (!p.alive) label.classList.add("eliminated");
+      const heading = document.createElement("div");
+      const title = document.createElement("span");
+      title.className = "player-name";
+      title.textContent = p.name;
+      const count = document.createElement("div");
+      count.className = "card-count";
+      count.textContent = p.alive ? `♠ · ${p.hand.length} 張手牌` : "已出局";
+      heading.append(title,count);
+      label.append(heading);
+      $("players").append(label);
+    });
+    const hand = me.alive && !ended ? me.hand : [];
+    $("hand").replaceChildren();
+    hand.forEach((card,index)=>{
+      const button = document.createElement("button");
+      button.className = "card-button";
+      button.disabled = !dropping && (!action || (card==="rapid" && shots>=3) ||
+        (card==="steal" && !choices(card).length));
+      button.setAttribute("aria-label",CARD_INFO[card].name);
+      button.onclick = ()=>showCard(index);
+      $("hand").append(button);
+    });
+    $("targets").replaceChildren();
+    $("targets").hidden = !choosing;
+    if (choosing) {
+      const card = state.targeting;
+      for (const target of choices(card)) {
+        const button = document.createElement("button");
+        button.className = "target-button";
+        button.dataset.seat = target;
+        button.textContent = card==="aim" ? `瞄準 ${name(target)}` : `從 ${name(target)} 偷一張`;
+        button.onclick = ()=>act("target",undefined,target);
+        $("targets").append(button);
+      }
+    }
+    scene.update(players,hand.map(type=>CARD_INFO[type]),ended ? 0 : current);
+  }
+  function clock(ms) {
+    deadline = performance.now()+ms;
+    const update = ()=>{
+      const seconds = Math.max(0,Math.ceil((deadline-performance.now())/1000));
+      $("timer").textContent = `${seconds}s`;
+      $("timer").classList.toggle("urgent",seconds<=5);
+      if (preview.open && discard()) use.textContent = `棄掉 (${seconds}s)`;
+    };
+    update();
+    timer = setInterval(update,200);
+  }
+  function shoot({count,hit},target) {
+    const actor = state.current;
+    return scene.shoot(actor,target,count,hit,(step,index)=>{
+      $("status").textContent = step==="aim" ? `${name(actor)} 瞄準${target===actor ? "自己" : name(target)}（${state.shots} 槍）` :
+        step==="return" ? `${name(actor)}放回左輪` : step;
+      if (index===undefined) return;
+      state.pending = 1;
+      const landed = hit && index===count-1;
+      $("status").animate([{color:landed ? "#ff9878" : "#ffe0a1",transform:"scale(1.13)"},{color:"#fff7eb",transform:"scale(1)"}],{duration:380});
+      if (landed) {
+        state.players[target].alive = false;
+        state.bullet = state.chamber;
+        scene.eliminate(target);
+        hitEffect(target===0);
+        const text = `${name(target)}中槍出局`;
+        log(`${text} · 第 ${state.chamber+1} 格`);
+        render(text);
+      } else {
+        log(`第 ${state.chamber+1} 格是空的。`);
+        state.chamber = (state.chamber+1)%6;
+        chambers();
+      }
+    });
+  }
+  async function animate(msg) {
+    const {kind,index,card} = msg;
+    const actor = state.current, target = local(msg.target);
+    const who = name(actor);
+    if (kind==="deal") scene.dress(state.players);
+    const cue = {
+      deal:"發牌",draw:`${who} 抽牌`,load:"裝入一發",reroll:"重置彈巢",peek:`${who} 透視`,
+      play:`${who} 使用 ${CARD_INFO[card]?.name}`,discard:`${who}棄牌 · 不觸發效果`,
+      steal:kind==="steal" ? `${who} 從 ${name(target)} 偷牌` : "",
+      shoot:kind==="shoot" ? `${who} 拿起左輪瞄準${name(target)}` : ""
+    }[kind];
+    log(cue);
+    render(cue);
+    switch (kind) {
+      case "deal": case "draw": return scene.draw(actor,kind==="deal");
+      case "steal": return scene.draw(actor,false,target);
+      case "play": case "discard": return scene.play(actor,index,CARD_INFO[card]);
+      case "shoot": return shoot(msg,target);
+      case "peek":
+        if (actor!==0) return;
+        log(`透視：子彈在第 ${state.bullet+1} 格。`);
+        break;
+    }
+    return scene.spin(kind,state.chamber,state.bullet ?? 0,()=>{ $("status").textContent="旋轉彈巢"; });
+  }
+  async function receive(msg) {
+    if (msg.type==="error") {
+      if (!playing) menu.notify(msg.message);
+      else { render(); $("status").textContent = msg.message; }
+      return;
+    }
+    if (msg.type==="account") return menu.account(msg);
+    if (msg.type==="queue") return menu.queue(msg);
+    if (msg.type==="cancelled") return menu.page("home");
+    if (msg.type==="wallet") return menu.wallet(msg);
+    if (msg.type==="lobby") {
+      reset();
+      return menu.lobby(msg);
+    }
+    if (msg.type==="start") {
+      reset();
+      seat = msg.id;
+      menu.stopQueue();
+      randomMatch = msg.random;
+      playing = true;
+      return;
+    }
+    if (!playing) return;
+    clearInterval(timer);
+    preview.close();
+    seq = msg.seq;
+    const version = epoch;
+    state = msg.state;
+    state.players = [0,1,2].map(i=>state.players[remote(i)]);
+    state.current = local(state.current);
+    if (msg.type==="frame") {
+      await animate(msg);
+      if (epoch===version) send({type:"ready",seq:msg.seq});
+      return;
+    }
+    if (state.phase==="ended") {
+      details.close();
+      const winner = state.players.findIndex(p=>p.alive);
+      log(`${name(winner)} 獲勝！子彈位置是第 ${state.bullet+1} 格。`);
+      menu.result(msg,winner===0,state.turn);
+      scene.celebrate(state.players[winner]);
+      confetti();
+    } else clock(msg.ms);
+    render();
+  }
+  socket.on("connect",()=>{
+    progress.value = 5;
+    send({type:"inventory"});
+    $("loading").hidden = true;
+  });
+  socket.on("connect_error",err=>failure(`連線失敗：${err.message}`));
+  socket.on("disconnect",()=>failure("連線已中斷，請重新連線"));
+  socket.on("message",msg=>{
+    receive(msg).catch(err=>{
+      console.error(err);
+      failure(`對局中斷：${err.message}`);
+    });
+  });
+  socket.connect();
+}
+
+init().catch(error=>{
+  console.error(error);
+  $("loading").textContent = `3D 場景無法啟動：${error.message}`;
+});
