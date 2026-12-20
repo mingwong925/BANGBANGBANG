@@ -398,14 +398,14 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
     const reduceMotion = document.body.classList.contains("gentle") || matchMedia("(prefers-reduced-motion: reduce)").matches;
     let fired = 0;
     let aiming = false, returning = false, picked = false;
-    let burst = -Infinity;
+    let burst = -Infinity, dryShot = -Infinity;
     const muzzle = new T.Vector3();
     const lowered = (seat ? seat.cards : [...cards,...hands]).map(obj => ({
       obj,home:obj.position.clone(),rotation:obj.quaternion.clone()
     }));
     const fatalSelf = self && hit;
     if (seat) seat.shooting = true;
-    const end = fatalSelf ? delay+lastShot+960 : delay*2+returnAt+680;
+    const end = fatalSelf ? delay+lastShot+960 : delay*2+returnAt+810;
     return run(end,elapsed => {
       const ms = elapsed-delay;
       audio.threat(target===0 && ms>=450 && ms<lastShot);
@@ -463,7 +463,11 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
           impact.position.copy(target ? actors[target-1].root.localToWorld(vec(0,2.33,.86))
             : camera.localToWorld(vec(0,0,-1.26)));
           impact.quaternion.copy(camera.quaternion);
-        } else audio.click();
+        } else {
+          audio.click();
+          flash.getWorldPosition(muzzle);
+          dryShot = ms;
+        }
         cue(loaded ? "砰！命中" : `喀！空膛${count>1 ? ` ${fired+1}/${count}` : ""}`,fired);
         fired++;
       }
@@ -494,14 +498,23 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
         bit.rotation.z = angle;
         bit.material.opacity = 1-t;
       });
+      const dryPuff = dryShot>burst;
+      const puffSince = ms-Math.max(burst,dryShot);
       smoke.forEach((puff,i) => {
-        puff.visible = since<710;
+        puff.visible = puffSince>=0 && puffSince<(dryPuff ? 1800 : 710);
         if (!puff.visible) return;
-        const t = since/710;
-        puff.position.copy(muzzle).addScaledVector(lateral,Math.cos(i*4)*t*.24)
-          .addScaledVector(up,t*(.38+i*.085)).addScaledVector(direction,t*.17);
-        puff.scale.setScalar(.07+t*.22);
-        puff.material.opacity = .21*(1-t);
+        const t = puffSince/(dryPuff ? 1800 : 710);
+        if (dryPuff) {
+          puff.position.copy(muzzle).addScaledVector(lateral,Math.cos(i*4)*(.02+t*.08))
+            .addScaledVector(up,.06+t*(.28+i*.03)).addScaledVector(direction,.08);
+          puff.scale.setScalar(.05+t*.09);
+          puff.material.opacity = .18*(1-t);
+        } else {
+          puff.position.copy(muzzle).addScaledVector(lateral,Math.cos(i*4)*t*.24)
+            .addScaledVector(up,t*(.38+i*.085)).addScaledVector(direction,t*.17);
+          puff.scale.setScalar(.07+t*.22);
+          puff.material.opacity = .21*(1-t);
+        }
       });
       const grip = gun.localToWorld(handle.clone());
       if (seat) {

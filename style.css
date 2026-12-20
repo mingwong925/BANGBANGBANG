@@ -132,6 +132,22 @@ li {margin:.7em 0}
 .rail button {display:grid;justify-items:center;background:transparent;padding:0;color:white;text-shadow:0 2px 1px #481d13,0 0 4px #481d13}
 .rail svg {width:clamp(43px,7vh,72px);aspect-ratio:1;padding:8px;margin-bottom:.25em;fill:#ffe69a;color:#ffe69a;background:linear-gradient(#73413c,#311c30);border:2px solid #fff0ad;border-radius:32%;box-shadow:0 3px #8d401e,inset 0 0 0 2px #c78144,0 5px 12px #55251355}
 .rail.left button:first-child svg {background:linear-gradient(#e86736,#a32625)}
+.rail #home-card-guide-open svg {fill:none}
+.rail #home-card-guide-open svg path:last-child {fill:currentColor}
+#home-card-guide {width:min(94vw,700px);max-height:90vh;overflow:auto;overscroll-behavior:contain;text-align:left;border:3px double #efb775;border-radius:1.4em;background:linear-gradient(145deg,#55312afc,#1f1624fa);color:#fff3d4}
+#home-card-guide h2 {margin:.25em 0 .6em;color:#ffdf96;text-align:center}
+#home-card-guide>small {display:block;text-align:center;color:#ffcf76;letter-spacing:.2em}
+.guide-rules {padding-left:1.5em;color:#ffebcf;line-height:1.5}
+.guide-rules li {margin:.45em 0}
+#home-card-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55em;margin:1em 0 0;padding:0;list-style:none}
+.home-guide-card {display:grid;grid-template-columns:58px minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:.6em;align-items:center;margin:0;padding:.6em;border:1px solid #efb77566;border-radius:.85em;background:#21192388}
+.home-guide-icon {grid-row:span 2;width:54px;height:54px;padding:4px;border-radius:.65em;background:#fff0d9}
+.home-guide-card strong {align-self:end;color:#ffe4a1}
+.home-guide-card p {align-self:start;margin:.2em 0 0;color:#ffebcf;font-size:.86em;font-weight:500;line-height:1.4}
+@media(max-width:540px){
+  #home-card-guide {padding:1em;width:94vw;max-height:88vh}
+  #home-card-list {grid-template-columns:1fr}
+}
 button:enabled:active {scale:.96}
 #home nav,.dresser.panel {position:absolute;bottom:3%;left:50%;transform:translateX(-50%);width:min(94vw,510px);display:grid;gap:.55em;grid-template-columns:repeat(6,1fr)}
 #home nav button {grid-column:span 2;padding:.8em .2em;box-shadow:0 4px 0 #250f1c,0 6px 14px #210a0d55;border:1px solid #efb775}

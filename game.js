@@ -17,6 +17,22 @@ const CARD_INFO = {
 for (const [icon,info] of Object.entries(CARD_INFO)) info.icon = icon;
 const $ = id => document.getElementById(id);
 const preview = $("preview"), details = $("details"), use = $("use");
+const homeCardGuide = $("home-card-guide");
+for (const info of Object.values(CARD_INFO)) {
+  const item = document.createElement("li");
+  const name = document.createElement("strong");
+  const description = document.createElement("p");
+  const icon = document.createElement("canvas");
+  item.className = "home-guide-card";
+  icon.className = "home-guide-icon";
+  icon.width = icon.height = 100;
+  icon.setAttribute("aria-hidden","true");
+  drawCardIcon(icon.getContext("2d"),info.icon,info.ink);
+  name.textContent = info.name;
+  description.textContent = info.description;
+  item.append(icon,name,description);
+  $("home-card-list").append(item);
+}
 
 
 
@@ -168,6 +184,7 @@ async function init() {
     }
   }
   $("menu").onclick = ()=>details.showModal();
+  $("home-card-guide-open").onclick = ()=>homeCardGuide.showModal();
   $("quit").onclick = $("exit-result").onclick = ()=>exit(false);
   $("shoot").onclick = ()=>state.phase==="ended" ? exit(true) : act("shoot");
   $("scene-3d").onclick = e=>{
@@ -243,7 +260,7 @@ async function init() {
     $("action-note").textContent = `牌堆剩 ${state.deck} 張 · ${state.direction===1 ? "順時針" : "逆時針"}`;
     $("hand-note").textContent = cue || !me.alive || ended ? "" :
       choosing ? "請選擇對手" : dropping ? `選 ${me.hand.length-3} 張棄掉 · 不觸發效果` :
-      mine ? `${me.hand.length ? "點牌查看" : "沒有手牌"} · 回合結束最多留 3 張` : "等待你的回合";
+      mine ? `${me.hand.length ? "點牌查看說明" : "沒有手牌"} · 回合結束最多留 3 張` : "等待你的回合";
     chambers();
     $("players").replaceChildren();
     players.slice(1).forEach((p,i)=>{
