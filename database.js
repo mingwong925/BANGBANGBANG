@@ -249,7 +249,7 @@ function createSqliteDatabase(filename) {
     },
     async creditWallet(owner,coins) {
       db.prepare(`INSERT INTO wallets(owner,coins) VALUES(?,?)
-        ON CONFLICT(owner) DO UPDATE SET coins=coins+excluded.coins`).run(owner,STARTING_COINS+coins);
+        ON CONFLICT(owner) DO UPDATE SET coins=coins+?`).run(owner,STARTING_COINS+coins,coins);
     },
     async close() {
       db.close();
@@ -490,8 +490,8 @@ async function createPostgresDatabase(connectionString) {
     },
     async creditWallet(owner,coins) {
       await pool.query(`INSERT INTO wallets(owner,coins) VALUES($1,$2)
-        ON CONFLICT(owner) DO UPDATE SET coins=wallets.coins+EXCLUDED.coins`,
-      [owner,STARTING_COINS+coins]);
+        ON CONFLICT(owner) DO UPDATE SET coins=wallets.coins+$3`,
+      [owner,STARTING_COINS+coins,coins]);
     },
     async close() {
       await pool.end();
