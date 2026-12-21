@@ -8,7 +8,7 @@ import { catalog } from "./fashion.js";
 import { desert } from "./desert.js";
 import dealerUrl from "./assets/models/dealer.glb?url";
 import setUrl from "./assets/models/sundown.glb?url";
-import streetUrl from "./REF/獨立生成場景,不要人及桌面,只要場景參考圖.,用於 BLENDE 935482528 R7f.png?url";
+import streetUrl from "./assets/street-background.webp?url";
 
 const cream = new T.MeshStandardMaterial({color:0xffe3ac});
 const white = new T.MeshLambertMaterial({color:0xeee6e1});
