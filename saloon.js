@@ -1,11 +1,12 @@
 import { catalog,categories } from "./fashion.js";
+import { t,getLang,setLang } from "./i18n.js";
 
 const $ = id => document.getElementById(id);
 
 export function saloon(scene,send) {
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
   const profile = {name:JSON.parse(localStorage.getItem("cowboy") || "null")?.name ??
-    `牛仔${Math.floor(Math.random()*900+100)}`};
+    t("牛仔{n}",{n:Math.floor(Math.random()*900+100)})};
   localStorage.setItem("cowboy",JSON.stringify(profile));
   const guest = JSON.parse(localStorage.getItem("guestStats") || '{"wins":0,"games":0}');
   const hash = new URLSearchParams(location.hash.slice(1));
@@ -56,7 +57,7 @@ export function saloon(scene,send) {
     selection = item?.id;
     $("filters").replaceChildren(...Object.entries({all:"全部",...categories}).map(([key,title])=>{
       const button = document.createElement("button");
-      button.textContent = title;
+      button.textContent = t(title);
       button.setAttribute("aria-pressed",key===slot);
       button.onclick = ()=>{ slot = key; selection = null; displayItems(); $("items").scrollTop = 0; };
       return button;
@@ -66,9 +67,9 @@ export function saloon(scene,send) {
     $("items").replaceChildren(...items.map(entry=>{
       const button = document.createElement("button");
       button.setAttribute("aria-pressed",entry===item);
-      const note = worn(entry) ? "✓ 穿戴中" :
-        wallet.owned.includes(entry.id) ? "已擁有" : `★ ${entry.price}`;
-      button.setAttribute("aria-label",`${entry.name} ${note}`);
+      const note = worn(entry) ? t("✓ 穿戴中") :
+        wallet.owned.includes(entry.id) ? t("已擁有") : `★ ${entry.price}`;
+      button.setAttribute("aria-label",`${t(entry.name)} ${note}`);
       const image = new Image();
       image.alt = "";
       image.src = scene.thumbnail(entry);
@@ -83,23 +84,23 @@ export function saloon(scene,send) {
     if (item && preview) equipped[item.slot] = item.id;
     scene.home({...profile,equipped},true);
     if (!item) {
-      $("items").textContent = `尚未擁有${categories[slot] ?? "時裝"}`;
+      $("items").textContent = t("尚未擁有{item}",{item:t(categories[slot] ?? "時裝")});
       $("price").textContent = "";
       $("purchase").disabled = false;
-      $("purchase").textContent = "去逛逛";
+      $("purchase").textContent = t("去逛逛");
       $("purchase").onclick = ()=>page("shop");
       return;
     }
     const action = worn(item) ? "unequip" :
       wallet.owned.includes(item.id) ? "equip" : "buy";
     const short = action==="buy" && wallet.coins<item.price;
-    $("price").textContent = item.name;
+    $("price").textContent = t(item.name);
     if (action==="buy") {
       const cost = document.createElement("small");
-      cost.textContent = short ? `還差 ${item.price-wallet.coins} 金幣` : `★ ${item.price}`;
+      cost.textContent = short ? t("還差 {coins} 金幣",{coins:item.price-wallet.coins}) : `★ ${item.price}`;
       $("price").append(cost);
     }
-    $("purchase").textContent = {buy:"購買並穿戴",equip:"穿戴",unequip:"卸下"}[action];
+    $("purchase").textContent = t({buy:"購買並穿戴",equip:"穿戴",unequip:"卸下"}[action]);
     $("purchase").disabled = short;
     $("purchase").onclick = ()=>send({type:action,id:item.id});
   }
@@ -120,11 +121,11 @@ export function saloon(scene,send) {
     document.body.classList.toggle("gentle",reduce);
     scene.settings(Number($("quality").value),reduce);
     if (sound!==$("sounds").checked) sound = scene.toggleSound();
-    $("sound").textContent = sound ? "音效：開" : "音效：關";
+    $("sound").textContent = t(sound ? "音效：開" : "音效：關");
     const music = $("music").checked;
     volume();
     scene.setMusic(music);
-    $("music-toggle").textContent = music ? "音樂：開" : "音樂：關";
+    $("music-toggle").textContent = t(music ? "音樂：開" : "音樂：關");
     localStorage.setItem("options",JSON.stringify({sound,music,quality:$("quality").value,reduce,
       effectsVolume:$("effects-volume").valueAsNumber,musicVolume:$("music-volume").valueAsNumber}));
   }
@@ -171,10 +172,10 @@ export function saloon(scene,send) {
     for (const section of document.querySelectorAll("#saloon section")) section.hidden = section.id!==(store ? "boutique" : id);
     $("saloon").scrollTop = 0;
     $("notice").textContent = "";
-    $("identity").textContent = `${profile.name} · ${account ? "已登入" : "訪客登入"}`;
+    $("identity").textContent = t("{name} · {state}",{name:profile.name,state:t(account ? "已登入" : "訪客登入")});
     $("account-note").textContent = account ? account.email :
-      googleClientId ? "使用 Google 登入；首次登入會自動建立帳號，不需確認信。" :
-        "Google 登入尚未設定，暫時無法建立或登入帳號。";
+      t(googleClientId ? "使用 Google 登入；首次登入會自動建立帳號，不需確認信。" :
+        "Google 登入尚未設定，暫時無法建立或登入帳號。");
     $("credentials").hidden = true;
     $("registration").hidden = true;
     $("google-signin").hidden = !googleClientId || !!account;
@@ -185,7 +186,7 @@ export function saloon(scene,send) {
     $("password-reset-request").hidden = true;
     $("password-reset-complete").hidden = true;
     $("auth-status").hidden = true;
-    $("auth-status").textContent = authMode==="verify-email" ? "正在確認 Email..." : "";
+    $("auth-status").textContent = authMode==="verify-email" ? t("正在確認 Email...") : "";
     $("verify-back").hidden = true;
     $("logout").hidden = !account;
     $("login-password").value = "";
@@ -193,8 +194,8 @@ export function saloon(scene,send) {
     $("reset-password").value = "";
     $("nickname").value = profile.name;
     const {games,wins} = account?.stats ?? guest;
-    $("record-scope").textContent = account ? account.email : "訪客 · 只計算此瀏覽器完成的對局";
-    $("totals").textContent = `${games} 局　${wins} 勝　勝率 ${games ? Math.round(wins/games*100) : 0}%`;
+    $("record-scope").textContent = account ? account.email : t("訪客 · 只計算此瀏覽器完成的對局");
+    $("totals").textContent = t("{games} 局　{wins} 勝　勝率 {rate}%",{games,wins,rate:games ? Math.round(wins/games*100) : 0});
     if (id==="account" && !account && googleClientId)
       send({type:"google-nonce-request"});
     if (store) {
@@ -208,7 +209,7 @@ export function saloon(scene,send) {
   document.querySelectorAll("[data-page]").forEach(b=>b.onclick=()=>page(b.dataset.page));
   $("save-look").onclick = ()=>{
     const name = $("nickname").value.trim();
-    if (!name) return notify("請輸入暱稱");
+    if (!name) return notify(t("請輸入暱稱"));
     if (account) {
       send({type:"profile-update",name});
       return;
@@ -293,20 +294,28 @@ export function saloon(scene,send) {
     $("invite").value = link.href;
     $("invite").hidden = false;
     $("invite").select();
-    if (!navigator.clipboard) return notify("請手動複製邀請連結");
+    if (!navigator.clipboard) return notify(t("請手動複製邀請連結"));
     try {
       await navigator.clipboard.writeText(link.href);
-      notify(["localhost","127.0.0.1"].includes(link.hostname) ? "已複製本機連結，其他裝置請改用伺服器網址" : "已複製邀請連結");
+      notify(t(["localhost","127.0.0.1"].includes(link.hostname) ? "已複製本機連結，其他裝置請改用伺服器網址" : "已複製邀請連結"));
     } catch (err) {
       console.warn(err);
-      notify("瀏覽器不允許自動複製，請手動複製");
+      notify(t("瀏覽器不允許自動複製，請手動複製"));
     }
   };
   const invitation = new URL(location.href).searchParams.get("room");
   if (/^\d{6}$/.test(invitation)) $("code").value = invitation;
+  document.querySelectorAll(".lang-switch").forEach(button=>{
+    button.setAttribute("aria-pressed",String(button.dataset.lang===getLang()));
+    button.onclick = ()=>{
+      if (button.dataset.lang===getLang()) return;
+      setLang(button.dataset.lang);
+      location.reload();
+    };
+  });
   page(resetToken || emailVerificationToken ? "account" : $("code").value ? "rooms" : "home");
-  if (resetToken) notify("請設定新密碼");
-  if (emailVerificationToken) notify("正在確認 Email...");
+  if (resetToken) notify(t("請設定新密碼"));
+  if (emailVerificationToken) notify(t("正在確認 Email..."));
   return {
     page,notify,roomChat,
     queue({ms,count}) {
@@ -315,14 +324,14 @@ export function saloon(scene,send) {
       const tick = ()=>$("queue-clock").textContent = `${Math.max(0,Math.ceil((end-performance.now())/1000))}s`;
       tick();
       queueTimer = setInterval(tick,150);
-      $("queue-count").textContent = `已入座 ${count} / 3`;
+      $("queue-count").textContent = t("已入座 {count} / 3",{count});
     },
     stopQueue() { clearInterval(queueTimer); },
     wallet(msg) {
       updateWallet(msg.data);
       if (view==="shop" || view==="bag") displayItems(view==="shop" && msg.action!=="unequip");
       else if (view==="home") scene.home({...profile,equipped:wallet.equipped});
-      if (msg.action) notify({buy:"購買成功，已穿戴",equip:"已穿戴",unequip:"已卸下"}[msg.action]);
+      if (msg.action) notify(t({buy:"購買成功，已穿戴",equip:"已穿戴",unequip:"已卸下"}[msg.action]));
     },
     account(msg) {
       updateWallet(msg.wallet);
@@ -337,24 +346,24 @@ export function saloon(scene,send) {
         localStorage.setItem("guestStats",JSON.stringify(guest));
       }
       page("home");
-      notify(account ? msg.guestDataMerged ? "已登入，訪客資料已合併" : "已登入" : "已登出");
+      notify(t(account ? msg.guestDataMerged ? "已登入，訪客資料已合併" : "已登入" : "已登出"));
     },
     profile({name}) {
       profile.name = name;
       localStorage.setItem("cowboy",JSON.stringify(profile));
       page("home");
-      notify("暱稱已同步至帳號");
+      notify(t("暱稱已同步至帳號"));
     },
     googleNonce({nonce}) {
       const identity = window.google?.accounts?.id;
-      if (!identity || !googleClientId) return notify("Google 登入尚未載入，請重新開啟帳號頁。");
+      if (!identity || !googleClientId) return notify(t("Google 登入尚未載入，請重新開啟帳號頁。"));
       const button = $("google-signin");
       button.replaceChildren();
       identity.initialize({
         client_id:googleClientId,
         nonce,
         callback(response) {
-          if (!response.credential) return notify("Google 登入未完成，請重試。");
+          if (!response.credential) return notify(t("Google 登入未完成，請重試。"));
           button.replaceChildren();
           send({
             type:"google-login",nonce,credential:response.credential,
@@ -362,13 +371,13 @@ export function saloon(scene,send) {
           });
         }
       });
-      identity.renderButton(button,{type:"standard",theme:"outline",size:"large",shape:"pill",locale:"zh-TW"});
+      identity.renderButton(button,{type:"standard",theme:"outline",size:"large",shape:"pill",locale:{zh:"zh-TW",en:"en",ja:"ja"}[getLang()]});
     },
     registrationPending() {
-      notify("帳號已建立，請開啟 Email 中的連結完成確認後再登入。");
+      notify(t("帳號已建立，請開啟 Email 中的連結完成確認後再登入。"));
     },
     verificationRequested() {
-      notify("若此 Email 有待確認帳號，確認連結已寄出。請查看收件匣及垃圾郵件。");
+      notify(t("若此 Email 有待確認帳號，確認連結已寄出。請查看收件匣及垃圾郵件。"));
     },
     verifyEmailIfPending() {
       if (emailVerificationToken) send({type:"verify-email",token:emailVerificationToken});
@@ -378,17 +387,17 @@ export function saloon(scene,send) {
       authMode = "login";
       history.replaceState(null,"",`${location.pathname}${location.search}`);
       page("account");
-      notify("Email 已確認，請使用帳號名稱和密碼登入。");
+      notify(t("Email 已確認，請使用帳號名稱和密碼登入。"));
     },
     passwordResetRequested() {
-      notify("若此 Email 已註冊且寄送服務正常，請查看收件匣及垃圾郵件。");
+      notify(t("若此 Email 已註冊且寄送服務正常，請查看收件匣及垃圾郵件。"));
     },
     passwordResetComplete() {
       resetToken = null;
       authMode = "login";
       history.replaceState(null,"",`${location.pathname}${location.search}`);
       page("account");
-      notify("密碼已更新，請使用新密碼登入。");
+      notify(t("密碼已更新，請使用新密碼登入。"));
     },
     lobby(msg) {
       page("lobby");
@@ -398,11 +407,11 @@ export function saloon(scene,send) {
       $("seats").replaceChildren(...[0,1,2].map(i=>{
         const li = document.createElement("li");
         const member = msg.members[i];
-        li.textContent = member ? `${i===0 ? "★ 房主" : "玩家"}　${member.name}` : "空位 · 等待好友";
+        li.textContent = member ? `${t(i===0 ? "★ 房主" : "玩家")}　${member.name}` : t("空位 · 等待好友");
         return li;
       }));
       $("begin").disabled = !msg.host || !msg.ready;
-      $("begin").textContent = !msg.ready ? "等待玩家返回" : msg.host ? "開始對局" : "等待房主開局";
+      $("begin").textContent = t(!msg.ready ? "等待玩家返回" : msg.host ? "開始對局" : "等待房主開局");
     },
     result({stats,wallet:data,earned,place},won,turn) {
       updateWallet(data);
@@ -413,8 +422,8 @@ export function saloon(scene,send) {
         localStorage.setItem("guestStats",JSON.stringify(guest));
       }
       const total = stats ?? guest;
-      const result = won ? "冠軍" : `第 ${place} 名`;
-      $("summary").textContent = `${turn} 回合　·　${result}${earned ? ` ★ +${earned} 金幣` : ""}　·　${total.wins} 勝 / ${total.games} 局`;
+      const result = won ? t("冠軍") : t("第 {place} 名",{place});
+      $("summary").textContent = t("{turn} 回合　·　{result}{bonus}　·　{wins} 勝 / {games} 局",{turn,result,bonus:earned ? t(" ★ +{earned} 金幣",{earned}) : "",wins:total.wins,games:total.games});
     }
   };
 }
