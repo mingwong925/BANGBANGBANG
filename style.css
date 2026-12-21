@@ -59,6 +59,7 @@ dialog h2 {margin:.25em;color:#ffd489}
 .close {float:right;padding:.25em .6em}
 #log {text-align:left;font-size:.9em;max-height:40vh;overflow:auto;padding-left:1.6em;user-select:text}
 li {margin:.7em 0}
+#details-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:.5em}
 #preview {width:min(78vw,300px);background:#fff1d3;color:#452729;border:5px double #b77d46}
 #preview h2 {color:#8d3322}
 #preview small {display:block;color:#962e1e;margin-bottom:1em}
@@ -184,6 +185,28 @@ button:enabled:active {scale:.96}
 .finished #exit-result {transform:translateX(-108%);padding:1em 1.5em;font-size:min(5vw,3vh);border:1px solid #ffcc8c}
 .finished #shoot {transform:translateX(6%)}
 .finished #summary {bottom:16%;transform:translateX(-50%);text-shadow:0 2px 3px #1e0c09;background:#2e1523da;padding:.35em 1em;border-radius:1em}
+@media(max-width:540px){
+  .finished #exit-result,.finished #shoot {
+    bottom:max(5%,calc(env(safe-area-inset-bottom) + .5em));
+    width:calc(50% - 1.5rem);
+    max-width:12em;
+    padding:.8em .3em;
+    font-size:clamp(12px,4vw,18px);
+    line-height:1.15;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    transform:none
+  }
+  .finished #exit-result {left:3%;right:auto}
+  .finished #shoot {left:auto;right:3%}
+  .finished #summary {
+    width:max-content;
+    max-width:94vw;
+    white-space:normal;
+    font-size:clamp(12px,3.6vw,16px);
+    line-height:1.35
+  }
+}
 .player-name {max-width:23vw;overflow:hidden;text-overflow:ellipsis;display:block}
 #targets {max-width:95vw;white-space:normal}
 #turn-model {position:absolute;inset:9% 0 52%;display:flex;align-items:end;justify-content:center;padding-bottom:.4em;touch-action:none;user-select:none;cursor:grab;color:#653525;font-size:clamp(11px,1.6vh,16px);text-shadow:0 1px #ffde99}

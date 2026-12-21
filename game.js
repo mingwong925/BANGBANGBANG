@@ -3,6 +3,7 @@ import { drawCardIcon } from "./card-icons.js";
 import { saloon } from "./saloon.js";
 import { catalog } from "./fashion.js";
 import { io } from "socket.io-client";
+import { initI18n, t } from "./i18n.js";
 
 const CARD_INFO = {
   skip: { name: "跳過", ink: "#326b37", description: "跳過自己的開槍回合" },
@@ -16,9 +17,18 @@ const CARD_INFO = {
 };
 for (const [icon,info] of Object.entries(CARD_INFO)) info.icon = icon;
 const $ = id => document.getElementById(id);
+initI18n();
 const preview = $("preview"), details = $("details"), use = $("use");
 const homeCardGuide = $("home-card-guide");
-for (const info of Object.values(CARD_INFO)) {
+function localizedCardInfo(card) {
+  const info = CARD_INFO[card];
+  if (!info) return undefined;
+  return {...info,name:t(info.name),description:t(info.description)};
+}
+function renderCardGuide() {
+  $("home-card-list").replaceChildren();
+  for (const [card,info] of Object.entries(CARD_INFO)) {
+    const localized = localizedCardInfo(card);
   const item = document.createElement("li");
   const name = document.createElement("strong");
   const description = document.createElement("p");
@@ -28,12 +38,14 @@ for (const info of Object.values(CARD_INFO)) {
   icon.width = icon.height = 100;
   icon.setAttribute("aria-hidden","true");
   drawCardIcon(icon.getContext("2d"),info.icon,info.ink);
-  name.textContent = info.name;
-  description.textContent = info.description;
+    name.textContent = localized.name;
+    description.textContent = localized.description;
   item.append(icon,name,description);
   $("home-card-list").append(item);
+  }
 }
-
+renderCardGuide();
+document.addEventListener("app-language-change",renderCardGuide);
 
 
 function hitEffect(localHit) {
@@ -76,10 +88,11 @@ async function init() {
   const wakeNote = $("server-wake-note");
   const scene = await createScene(()=>{
     progress.value++;
-    step.textContent = progress.value===3 ? "正在佈置牌桌…" : `載入場景與角色　${progress.value} / 3`;
+    step.textContent = progress.value===3 ? t("正在佈置牌桌…") :
+      t("載入場景與角色　{progress} / 3",{progress:progress.value});
   });
   progress.value = 4;
-  step.textContent = "正在連接遊戲伺服器…";
+  step.textContent = t("正在連接遊戲伺服器…");
   let guest = localStorage.getItem("guestWallet");
   if (!guest) {
     guest = Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,"0")).join("");
@@ -89,7 +102,7 @@ async function init() {
     {path:"/table",reconnection:true,reconnectionAttempts:20,reconnectionDelay:1000,
       reconnectionDelayMax:5000,timeout:10000,autoConnect:false,auth:{guest}});
   function send(data) {
-    if (!socket.connected) return failure("無法連接遊戲伺服器");
+    if (!socket.connected) return failure(t("無法連接遊戲伺服器"));
     socket.emit("message",data);
   }
   const menu = saloon(scene,send);
@@ -141,7 +154,7 @@ async function init() {
   let randomMatch = false,playing = false,epoch = 0;
   const local = id => (id-seat+3)%3;
   const remote = id => (id+seat)%3;
-  const name = id => id===0 ? "你" : state.players[id].name;
+  const name = id => id===0 ? t("你") : state.players[id].name;
   const discard = ()=>state.current===0 && state.phase==="discard";
   const choices = card=>[1,2].filter(i=>state.players[i].alive &&
     (card!=="steal" || state.players[i].hand.length));
@@ -158,7 +171,7 @@ async function init() {
     $("loading").hidden = false;
     const retry = document.createElement("button");
     retry.className = "gold";
-    retry.textContent = "重新連線";
+    retry.textContent = t("重新連線");
     retry.onclick = ()=>location.reload();
     $("loading").replaceChildren(message,retry);
   }
@@ -199,7 +212,7 @@ async function init() {
   }
   function showCard(index) {
     const card = state.players[0].hand[index];
-    const info = CARD_INFO[card];
+    const info = localizedCardInfo(card);
     const ctx = preview.querySelector("canvas").getContext("2d");
     ctx.setTransform(3,0,0,3,0,0);
     ctx.clearRect(0,0,100,100);
@@ -213,7 +226,7 @@ async function init() {
     preview.onclose = ()=>{
       if (playing && order===seq && discard()) send({type:"preview",index:0,seq});
     };
-    use.textContent = discard() ? `棄掉 (${$("timer").textContent})` : "使用";
+    use.textContent = discard() ? t("棄掉 ({timer})",{timer:$("timer").textContent}) : t("使用");
     use.onclick = e=>{
       e.preventDefault();
       preview.close();
@@ -235,7 +248,11 @@ async function init() {
       cell.textContent = i+1;
       $("chambers").append(cell);
     }
-    $("chamber-note").textContent = `目前 ${chamber+1} · 子彈 ${bullet===null ? "?" : bullet+1}${pending>1 ? ` · ${pending} 槍` : ""}`;
+    $("chamber-note").textContent = t("目前 {chamber} · 子彈 {bullet}{pending}",{
+      chamber:chamber+1,
+      bullet:bullet===null ? "?" : bullet+1,
+      pending:pending>1 ? t("第{number}槍",{number:pending}) : ""
+    });
   }
   function render(cue="") {
     const {players,current,shots,turn,phase} = state;
@@ -250,17 +267,21 @@ async function init() {
     document.body.classList.toggle("finished",ended);
     document.body.classList.toggle("choosing",choosing);
     document.body.classList.toggle("discarding",dropping);
-    $("turn-order").textContent = `回合 ${turn}`;
-    $("status").textContent = cue || (ended ? `${name(players.findIndex(p=>p.alive))} 獲勝` :
-      choosing ? "請選擇對手" : dropping ? "回合結束 · 請棄牌" :
-      mine ? "輪到你行動" : `${name(current)}${phase==="discard" ? " 棄牌中" : " 行動中"}`);
+    $("turn-order").textContent = t("回合 {turn}",{turn});
+    $("status").textContent = cue || (ended ? t("{name} 獲勝",{name:name(players.findIndex(p=>p.alive))}) :
+      choosing ? t("請選擇對手") : dropping ? t("回合結束 · 請棄牌") :
+      mine ? t("輪到你行動") : t(phase==="discard" ? "{name} 棄牌中" : "{name} 行動中",{name:name(current)}));
     $("shoot").disabled = !(action || ended);
-    $("shoot").textContent = ended ? (randomMatch ? "再配一局" : "返回房間") :
-      shots>1 ? `對自己開槍（${shots} 槍）` : "對自己開槍";
-    $("action-note").textContent = `牌堆剩 ${state.deck} 張 · ${state.direction===1 ? "順時針" : "逆時針"}`;
+    $("shoot").textContent = ended ? t(randomMatch ? "再配一局" : "返回房間") :
+      shots>1 ? t("對自己開槍（{shots} 槍）",{shots}) : t("對自己開槍");
+    $("action-note").textContent = t("牌堆剩 {deck} 張 · {direction}",{
+      deck:state.deck,direction:t(state.direction===1 ? "順時針" : "逆時針")
+    });
     $("hand-note").textContent = cue || !me.alive || ended ? "" :
-      choosing ? "請選擇對手" : dropping ? `選 ${me.hand.length-3} 張棄掉 · 不觸發效果` :
-      mine ? `${me.hand.length ? "點牌查看說明" : "沒有手牌"} · 回合結束最多留 3 張` : "等待你的回合";
+      choosing ? t("請選擇對手") :
+        dropping ? t("選 {count} 張棄掉 · 不觸發效果",{count:me.hand.length-3}) :
+        mine ? `${t(me.hand.length ? "點牌查看說明" : "沒有手牌")} · ${t("回合結束最多留 3 張")}` :
+          t("等待你的回合");
     chambers();
     $("players").replaceChildren();
     players.slice(1).forEach((p,i)=>{
@@ -274,7 +295,7 @@ async function init() {
       title.textContent = p.name;
       const count = document.createElement("div");
       count.className = "card-count";
-      count.textContent = p.alive ? `♠ · ${p.hand.length} 張手牌` : "已出局";
+      count.textContent = p.alive ? t("♠ · {count} 張手牌",{count:p.hand.length}) : t("已出局");
       heading.append(title,count);
       label.append(heading);
       $("players").append(label);
@@ -286,7 +307,7 @@ async function init() {
       button.className = "card-button";
       button.disabled = !dropping && (!action || (card==="rapid" && shots>=3) ||
         (card==="steal" && !choices(card).length));
-      button.setAttribute("aria-label",CARD_INFO[card].name);
+      button.setAttribute("aria-label",localizedCardInfo(card).name);
       button.onclick = ()=>showCard(index);
       $("hand").append(button);
     });
@@ -298,12 +319,12 @@ async function init() {
         const button = document.createElement("button");
         button.className = "target-button";
         button.dataset.seat = target;
-        button.textContent = card==="aim" ? `瞄準 ${name(target)}` : `從 ${name(target)} 偷一張`;
+        button.textContent = card==="aim" ? t("瞄準 {name}",{name:name(target)}) : t("從 {name} 偷一張",{name:name(target)});
         button.onclick = ()=>act("target",undefined,target);
         $("targets").append(button);
       }
     }
-    scene.update(players,hand.map(type=>CARD_INFO[type]),ended ? 0 : current);
+    scene.update(players,hand.map(type=>localizedCardInfo(type)),ended ? 0 : current);
   }
   function clock(ms) {
     deadline = performance.now()+ms;
@@ -311,7 +332,7 @@ async function init() {
       const seconds = Math.max(0,Math.ceil((deadline-performance.now())/1000));
       $("timer").textContent = `${seconds}s`;
       $("timer").classList.toggle("urgent",seconds<=5);
-      if (preview.open && discard()) use.textContent = `棄掉 (${seconds}s)`;
+      if (preview.open && discard()) use.textContent = t("棄掉 ({timer})",{timer:`${seconds}s`});
     };
     update();
     timer = setInterval(update,200);
@@ -319,8 +340,13 @@ async function init() {
   function shoot({count,hit},target) {
     const actor = state.current;
     return scene.shoot(actor,target,count,hit,(step,index)=>{
-      $("status").textContent = step==="aim" ? `${name(actor)} 瞄準${target===actor ? "自己" : name(target)}（${state.shots} 槍）` :
-        step==="return" ? `${name(actor)}放回左輪` : step;
+      const emptyChamber = /^喀！空膛(?: (\d+)\/(\d+))?$/.exec(step);
+      $("status").textContent = step==="aim" ?
+        t("瞄準{name}（{shots} 槍）",{name:target===actor ? t("自己") : name(target),shots:state.shots}) :
+        step==="return" ? t("{name}放回左輪",{name:name(actor)}) :
+          emptyChamber ? emptyChamber[1] ?
+            t("喀！空膛 {shot}/{count}",{shot:emptyChamber[1],count:emptyChamber[2]}) :
+            t("喀！空膛") : t(step);
       if (index===undefined) return;
       state.pending = 1;
       const landed = hit && index===count-1;
@@ -330,11 +356,11 @@ async function init() {
         state.bullet = state.chamber;
         scene.eliminate(target);
         hitEffect(target===0);
-        const text = `${name(target)}中槍出局`;
-        log(`${text} · 第 ${state.chamber+1} 格`);
+        const text = t("{name}中槍出局",{name:name(target)});
+        log(`${text} · ${t("第 {chamber} 格",{chamber:state.chamber+1})}`);
         render(text);
       } else {
-        log(`第 ${state.chamber+1} 格是空的。`);
+        log(t("第 {chamber} 格是空的。",{chamber:state.chamber+1}));
         state.chamber = (state.chamber+1)%6;
         chambers();
       }
@@ -346,33 +372,34 @@ async function init() {
     const who = name(actor);
     if (kind==="deal") scene.dress(state.players);
     const cue = {
-      deal:"發牌",draw:`${who} 抽牌`,load:"裝入一發",reroll:"重置彈巢",peek:`${who} 透視`,
-      play:`${who} 使用 ${CARD_INFO[card]?.name}`,discard:`${who}棄牌 · 不觸發效果`,
-      steal:kind==="steal" ? `${who} 從 ${name(target)} 偷牌` : "",
-      shoot:kind==="shoot" ? `${who} 拿起左輪瞄準${name(target)}` : ""
+      deal:t("發牌"),draw:t("{name} 抽牌",{name:who}),load:t("裝入一發"),reroll:t("重置彈巢"),peek:t("{name} 透視",{name:who}),
+      play:t("{name} 使用 {card}",{name:who,card:localizedCardInfo(card)?.name}),
+      discard:t("{name}棄牌 · 不觸發效果",{name:who}),
+      steal:kind==="steal" ? t("{name} 從 {target} 偷牌",{name:who,target:name(target)}) : "",
+      shoot:kind==="shoot" ? t("{name} 拿起左輪瞄準{target}",{name:who,target:name(target)}) : ""
     }[kind];
     log(cue);
     render(cue);
     switch (kind) {
       case "deal": case "draw": return scene.draw(actor,kind==="deal");
       case "steal": return scene.draw(actor,false,target);
-      case "play": case "discard": return scene.play(actor,index,CARD_INFO[card]);
+      case "play": case "discard": return scene.play(actor,index,localizedCardInfo(card));
       case "shoot": return shoot(msg,target);
       case "peek":
         if (actor!==0) return;
-        log(`透視：子彈在第 ${state.bullet+1} 格。`);
+        log(t("透視：子彈在第 {bullet} 格。",{bullet:state.bullet+1}));
         break;
     }
-    return scene.spin(kind,state.chamber,state.bullet ?? 0,()=>{ $("status").textContent="旋轉彈巢"; });
+    return scene.spin(kind,state.chamber,state.bullet ?? 0,()=>{ $("status").textContent=t("旋轉彈巢"); });
   }
   async function receive(msg) {
     if (msg.type==="error") {
-      if (!playing) menu.notify(msg.message);
-      else { render(); $("status").textContent = msg.message; }
+      if (!playing) menu.notify(t(msg.message));
+      else { render(); $("status").textContent = t(msg.message); }
       return;
     }
     if (msg.type==="chat") return addChat(msg.name,msg.text);
-    if (msg.type==="chat-error") return addChat("系統",msg.message,true);
+    if (msg.type==="chat-error") return addChat(t("系統"),t(msg.message),true);
     if (msg.type==="account") {
       if (msg.email && typeof msg.guestKey==="string" && /^[0-9a-f]{48}$/.test(msg.guestKey)) {
         guest = msg.guestKey;
@@ -420,7 +447,7 @@ async function init() {
     if (state.phase==="ended") {
       details.close();
       const winner = state.players.findIndex(p=>p.alive);
-      log(`${name(winner)} 獲勝！子彈位置是第 ${state.bullet+1} 格。`);
+      log(t("{name} 獲勝！子彈位置是第 {bullet} 格。",{name:name(winner),bullet:state.bullet+1}));
       menu.result(msg,winner===0,state.turn);
       scene.celebrate(state.players[winner]);
       confetti();
@@ -437,18 +464,18 @@ async function init() {
   });
   socket.on("connect_error",err=>{
     if (socket.active) {
-      step.textContent = "伺服器正在喚醒，正在重試連線…";
+      step.textContent = t("伺服器正在喚醒，正在重試連線…");
       wakeNote.hidden = false;
       return;
     }
-    failure(`連線失敗：${err.message}`);
+    failure(t("連線失敗：{error}",{error:err.message}));
   });
-  socket.io.on("reconnect_failed",()=>failure("無法連接遊戲伺服器，請稍後再試"));
-  socket.on("disconnect",()=>failure("連線已中斷，請重新連線"));
+  socket.io.on("reconnect_failed",()=>failure(t("無法連接遊戲伺服器，請稍後再試")));
+  socket.on("disconnect",()=>failure(t("連線已中斷，請重新連線")));
   socket.on("message",msg=>{
     receive(msg).catch(err=>{
       console.error(err);
-      failure(`對局中斷：${err.message}`);
+      failure(t("對局中斷：{error}",{error:err.message}));
     });
   });
   socket.connect();
@@ -456,5 +483,5 @@ async function init() {
 
 init().catch(error=>{
   console.error(error);
-  $("loading").textContent = `3D 場景無法啟動：${error.message}`;
+  $("loading").textContent = t("3D 場景無法啟動：{error}",{error:error.message});
 });
