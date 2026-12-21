@@ -26,9 +26,6 @@
       <nav>
         <button class="gold" id="quick">隨機對戰 <small>快速配對 · 3 人</small></button>
         <button class="ruby" data-page="rooms">好友房間 <small>連線對戰</small></button>
-        <button class="lang-switch" data-lang="zh" type="button">中文</button>
-        <button class="lang-switch" data-lang="en" type="button">English</button>
-        <button class="lang-switch" data-lang="ja" type="button">日本語</button>
       </nav>
       <dialog id="home-card-guide" aria-labelledby="home-card-guide-title">
         <form method="dialog"><button class="close" aria-label="關閉">×</button></form>
@@ -90,6 +87,11 @@
       <label class="volume"><input id="music-volume" aria-label="音樂音量" type="range" min="0" max="100" value="100"><output for="music-volume" id="music-percent"></output></label>
       <label>畫面品質 <select id="quality"><option value="2">高清</option><option value="1">省電</option></select></label>
       <label>減少動態效果 <input type="checkbox" id="gentle"></label>
+      <div class="lang-row"><span>語言</span><div>
+        <button class="lang-switch" data-lang="zh" type="button">中文</button>
+        <button class="lang-switch" data-lang="en" type="button">English</button>
+        <button class="lang-switch" data-lang="ja" type="button">日本語</button>
+      </div></div>
       <button class="gold" data-page="home">完成</button>
     </section>
     <section id="records" class="panel" hidden>
