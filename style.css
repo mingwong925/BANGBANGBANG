@@ -271,3 +271,6 @@ button:enabled:active {scale:.96}
   .mast h1 {font-size:10vh;line-height:1}
   .finished #summary {font-size:2.7vh;bottom:18%}
 }
+#options .lang-row {display:flex;align-items:center;justify-content:space-between;gap:.6em}
+#options .lang-row .lang-switch {font-size:.85em;opacity:.75;padding:.45em .8em}
+#options .lang-switch[aria-pressed="true"] {opacity:1;outline:2px solid #ffe49c;outline-offset:-2px}

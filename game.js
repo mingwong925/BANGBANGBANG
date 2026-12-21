@@ -3,6 +3,9 @@ import { drawCardIcon } from "./card-icons.js";
 import { saloon } from "./saloon.js";
 import { catalog } from "./fashion.js";
 import { io } from "socket.io-client";
+import { t,applyTranslations,getLang } from "./i18n.js";
+
+applyTranslations();
 
 const CARD_INFO = {
   skip: { name: "跳過", ink: "#326b37", description: "跳過自己的開槍回合" },
@@ -28,8 +31,8 @@ for (const info of Object.values(CARD_INFO)) {
   icon.width = icon.height = 100;
   icon.setAttribute("aria-hidden","true");
   drawCardIcon(icon.getContext("2d"),info.icon,info.ink);
-  name.textContent = info.name;
-  description.textContent = info.description;
+  name.textContent = t(info.name);
+  description.textContent = t(info.description);
   item.append(icon,name,description);
   $("home-card-list").append(item);
 }
@@ -76,10 +79,10 @@ async function init() {
   const wakeNote = $("server-wake-note");
   const scene = await createScene(()=>{
     progress.value++;
-    step.textContent = progress.value===3 ? "正在佈置牌桌…" : `載入場景與角色　${progress.value} / 3`;
+    step.textContent = progress.value===3 ? t("正在佈置牌桌…") : t("載入場景與角色　{n} / 3",{n:progress.value});
   });
   progress.value = 4;
-  step.textContent = "正在連接遊戲伺服器…";
+  step.textContent = t("正在連接遊戲伺服器…");
   let guest = localStorage.getItem("guestWallet");
   if (!guest) {
     guest = Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,"0")).join("");
@@ -87,10 +90,10 @@ async function init() {
   }
   const socket = io(import.meta.env.VITE_SERVER_URL || undefined,
     {path:"/table",reconnection:true,reconnectionAttempts:20,reconnectionDelay:1000,
-      reconnectionDelayMax:5000,timeout:10000,autoConnect:false,auth:{guest}});
+      reconnectionDelayMax:5000,timeout:10000,autoConnect:false,auth:{guest,lang:getLang()}});
   function send(data) {
-    if (!socket.connected) return failure("無法連接遊戲伺服器");
-    socket.emit("message",data);
+    if (!socket.connected) return failure(t("無法連接遊戲伺服器"));
+    socket.emit("message",{lang:getLang(),...data});
   }
   const menu = saloon(scene,send);
   const mobileChat = ()=>window.matchMedia("(max-width:700px), (pointer:coarse)").matches;
@@ -141,7 +144,7 @@ async function init() {
   let randomMatch = false,playing = false,epoch = 0;
   const local = id => (id-seat+3)%3;
   const remote = id => (id+seat)%3;
-  const name = id => id===0 ? "你" : state.players[id].name;
+  const name = id => id===0 ? t("你") : state.players[id].name;
   const discard = ()=>state.current===0 && state.phase==="discard";
   const choices = card=>[1,2].filter(i=>state.players[i].alive &&
     (card!=="steal" || state.players[i].hand.length));
@@ -158,7 +161,7 @@ async function init() {
     $("loading").hidden = false;
     const retry = document.createElement("button");
     retry.className = "gold";
-    retry.textContent = "重新連線";
+    retry.textContent = t("重新連線");
     retry.onclick = ()=>location.reload();
     $("loading").replaceChildren(message,retry);
   }
@@ -205,15 +208,15 @@ async function init() {
     ctx.clearRect(0,0,100,100);
     drawCardIcon(ctx,card,info.ink);
     preview.querySelector("h2").style.color = info.ink;
-    preview.querySelector("h2").textContent = info.name;
-    preview.querySelector("p").textContent = info.description;
+    preview.querySelector("h2").textContent = t(info.name);
+    preview.querySelector("p").textContent = t(info.description);
     preview.querySelector("small").hidden = !discard();
     const order = seq;
     if (discard()) send({type:"preview",index,seq});
     preview.onclose = ()=>{
       if (playing && order===seq && discard()) send({type:"preview",index:0,seq});
     };
-    use.textContent = discard() ? `棄掉 (${$("timer").textContent})` : "使用";
+    use.textContent = discard() ? t("棄掉 ({time})",{time:$("timer").textContent}) : t("使用");
     use.onclick = e=>{
       e.preventDefault();
       preview.close();
@@ -235,7 +238,7 @@ async function init() {
       cell.textContent = i+1;
       $("chambers").append(cell);
     }
-    $("chamber-note").textContent = `目前 ${chamber+1} · 子彈 ${bullet===null ? "?" : bullet+1}${pending>1 ? ` · ${pending} 槍` : ""}`;
+    $("chamber-note").textContent = t("目前 {chamber} · 子彈 {bullet}",{chamber:chamber+1,bullet:bullet===null ? "?" : bullet+1})+(pending>1 ? t(" · {shots} 槍",{shots:pending}) : "");
   }
   function render(cue="") {
     const {players,current,shots,turn,phase} = state;
@@ -250,17 +253,17 @@ async function init() {
     document.body.classList.toggle("finished",ended);
     document.body.classList.toggle("choosing",choosing);
     document.body.classList.toggle("discarding",dropping);
-    $("turn-order").textContent = `回合 ${turn}`;
-    $("status").textContent = cue || (ended ? `${name(players.findIndex(p=>p.alive))} 獲勝` :
-      choosing ? "請選擇對手" : dropping ? "回合結束 · 請棄牌" :
-      mine ? "輪到你行動" : `${name(current)}${phase==="discard" ? " 棄牌中" : " 行動中"}`);
+    $("turn-order").textContent = t("回合 {turn}",{turn});
+    $("status").textContent = cue || (ended ? t("{name} 獲勝",{name:name(players.findIndex(p=>p.alive))}) :
+      choosing ? t("請選擇對手") : dropping ? t("回合結束 · 請棄牌") :
+      mine ? t("輪到你行動") : t(phase==="discard" ? "{name} 棄牌中" : "{name} 行動中",{name:name(current)}));
     $("shoot").disabled = !(action || ended);
-    $("shoot").textContent = ended ? (randomMatch ? "再配一局" : "返回房間") :
-      shots>1 ? `對自己開槍（${shots} 槍）` : "對自己開槍";
-    $("action-note").textContent = `牌堆剩 ${state.deck} 張 · ${state.direction===1 ? "順時針" : "逆時針"}`;
+    $("shoot").textContent = ended ? (randomMatch ? t("再配一局") : t("返回房間")) :
+      shots>1 ? t("對自己開槍（{shots} 槍）",{shots}) : t("對自己開槍");
+    $("action-note").textContent = t("牌堆剩 {deck} 張 · {direction}",{deck:state.deck,direction:t(state.direction===1 ? "順時針" : "逆時針")});
     $("hand-note").textContent = cue || !me.alive || ended ? "" :
-      choosing ? "請選擇對手" : dropping ? `選 ${me.hand.length-3} 張棄掉 · 不觸發效果` :
-      mine ? `${me.hand.length ? "點牌查看說明" : "沒有手牌"} · 回合結束最多留 3 張` : "等待你的回合";
+      choosing ? t("請選擇對手") : dropping ? t("選 {count} 張棄掉 · 不觸發效果",{count:me.hand.length-3}) :
+      mine ? t("{hint} · 回合結束最多留 3 張",{hint:t(me.hand.length ? "點牌查看說明" : "沒有手牌")}) : t("等待你的回合");
     chambers();
     $("players").replaceChildren();
     players.slice(1).forEach((p,i)=>{
@@ -274,7 +277,7 @@ async function init() {
       title.textContent = p.name;
       const count = document.createElement("div");
       count.className = "card-count";
-      count.textContent = p.alive ? `♠ · ${p.hand.length} 張手牌` : "已出局";
+      count.textContent = p.alive ? t("♠ · {count} 張手牌",{count:p.hand.length}) : t("已出局");
       heading.append(title,count);
       label.append(heading);
       $("players").append(label);
@@ -286,7 +289,7 @@ async function init() {
       button.className = "card-button";
       button.disabled = !dropping && (!action || (card==="rapid" && shots>=3) ||
         (card==="steal" && !choices(card).length));
-      button.setAttribute("aria-label",CARD_INFO[card].name);
+      button.setAttribute("aria-label",t(CARD_INFO[card].name));
       button.onclick = ()=>showCard(index);
       $("hand").append(button);
     });
@@ -298,7 +301,7 @@ async function init() {
         const button = document.createElement("button");
         button.className = "target-button";
         button.dataset.seat = target;
-        button.textContent = card==="aim" ? `瞄準 ${name(target)}` : `從 ${name(target)} 偷一張`;
+        button.textContent = card==="aim" ? t("瞄準 {name}",{name:name(target)}) : t("從 {name} 偷一張",{name:name(target)});
         button.onclick = ()=>act("target",undefined,target);
         $("targets").append(button);
       }
@@ -311,7 +314,7 @@ async function init() {
       const seconds = Math.max(0,Math.ceil((deadline-performance.now())/1000));
       $("timer").textContent = `${seconds}s`;
       $("timer").classList.toggle("urgent",seconds<=5);
-      if (preview.open && discard()) use.textContent = `棄掉 (${seconds}s)`;
+      if (preview.open && discard()) use.textContent = t("棄掉 ({time})",{time:`${seconds}s`});
     };
     update();
     timer = setInterval(update,200);
@@ -319,8 +322,8 @@ async function init() {
   function shoot({count,hit},target) {
     const actor = state.current;
     return scene.shoot(actor,target,count,hit,(step,index)=>{
-      $("status").textContent = step==="aim" ? `${name(actor)} 瞄準${target===actor ? "自己" : name(target)}（${state.shots} 槍）` :
-        step==="return" ? `${name(actor)}放回左輪` : step;
+      $("status").textContent = step==="aim" ? t("{actor} 瞄準{target}（{shots} 槍）",{actor:name(actor),target:target===actor ? t("自己") : name(target),shots:state.shots}) :
+        step==="return" ? t("{name}放回左輪",{name:name(actor)}) : step;
       if (index===undefined) return;
       state.pending = 1;
       const landed = hit && index===count-1;
@@ -330,11 +333,11 @@ async function init() {
         state.bullet = state.chamber;
         scene.eliminate(target);
         hitEffect(target===0);
-        const text = `${name(target)}中槍出局`;
-        log(`${text} · 第 ${state.chamber+1} 格`);
+        const text = t("{name}中槍出局",{name:name(target)});
+        log(t("{text} · 第 {chamber} 格",{text,chamber:state.chamber+1}));
         render(text);
       } else {
-        log(`第 ${state.chamber+1} 格是空的。`);
+        log(t("第 {chamber} 格是空的。",{chamber:state.chamber+1}));
         state.chamber = (state.chamber+1)%6;
         chambers();
       }
@@ -346,10 +349,10 @@ async function init() {
     const who = name(actor);
     if (kind==="deal") scene.dress(state.players);
     const cue = {
-      deal:"發牌",draw:`${who} 抽牌`,load:"裝入一發",reroll:"重置彈巢",peek:`${who} 透視`,
-      play:`${who} 使用 ${CARD_INFO[card]?.name}`,discard:`${who}棄牌 · 不觸發效果`,
-      steal:kind==="steal" ? `${who} 從 ${name(target)} 偷牌` : "",
-      shoot:kind==="shoot" ? `${who} 拿起左輪瞄準${name(target)}` : ""
+      deal:t("發牌"),draw:t("{who} 抽牌",{who}),load:t("裝入一發"),reroll:t("重置彈巢"),peek:t("{who} 透視",{who}),
+      play:t("{who} 使用 {card}",{who,card:t(CARD_INFO[card]?.name ?? "")}),discard:t("{who}棄牌 · 不觸發效果",{who}),
+      steal:kind==="steal" ? t("{who} 從 {name} 偷牌",{who,name:name(target)}) : "",
+      shoot:kind==="shoot" ? t("{who} 拿起左輪瞄準{name}",{who,name:name(target)}) : ""
     }[kind];
     log(cue);
     render(cue);
@@ -360,10 +363,10 @@ async function init() {
       case "shoot": return shoot(msg,target);
       case "peek":
         if (actor!==0) return;
-        log(`透視：子彈在第 ${state.bullet+1} 格。`);
+        log(t("透視：子彈在第 {chamber} 格。",{chamber:state.bullet+1}));
         break;
     }
-    return scene.spin(kind,state.chamber,state.bullet ?? 0,()=>{ $("status").textContent="旋轉彈巢"; });
+    return scene.spin(kind,state.chamber,state.bullet ?? 0,()=>{ $("status").textContent=t("旋轉彈巢"); });
   }
   async function receive(msg) {
     if (msg.type==="error") {
@@ -372,7 +375,7 @@ async function init() {
       return;
     }
     if (msg.type==="chat") return addChat(msg.name,msg.text);
-    if (msg.type==="chat-error") return addChat("系統",msg.message,true);
+    if (msg.type==="chat-error") return addChat(t("系統"),msg.message,true);
     if (msg.type==="account") {
       if (msg.email && typeof msg.guestKey==="string" && /^[0-9a-f]{48}$/.test(msg.guestKey)) {
         guest = msg.guestKey;
@@ -420,7 +423,7 @@ async function init() {
     if (state.phase==="ended") {
       details.close();
       const winner = state.players.findIndex(p=>p.alive);
-      log(`${name(winner)} 獲勝！子彈位置是第 ${state.bullet+1} 格。`);
+      log(t("{name} 獲勝！子彈位置是第 {chamber} 格。",{name:name(winner),chamber:state.bullet+1}));
       menu.result(msg,winner===0,state.turn);
       scene.celebrate(state.players[winner]);
       confetti();
@@ -437,18 +440,18 @@ async function init() {
   });
   socket.on("connect_error",err=>{
     if (socket.active) {
-      step.textContent = "伺服器正在喚醒，正在重試連線…";
+      step.textContent = t("伺服器正在喚醒，正在重試連線…");
       wakeNote.hidden = false;
       return;
     }
-    failure(`連線失敗：${err.message}`);
+    failure(t("連線失敗：{message}",{message:err.message}));
   });
-  socket.io.on("reconnect_failed",()=>failure("無法連接遊戲伺服器，請稍後再試"));
-  socket.on("disconnect",()=>failure("連線已中斷，請重新連線"));
+  socket.io.on("reconnect_failed",()=>failure(t("無法連接遊戲伺服器，請稍後再試")));
+  socket.on("disconnect",()=>failure(t("連線已中斷，請重新連線")));
   socket.on("message",msg=>{
     receive(msg).catch(err=>{
       console.error(err);
-      failure(`對局中斷：${err.message}`);
+      failure(t("對局中斷：{message}",{message:err.message}));
     });
   });
   socket.connect();
@@ -456,5 +459,5 @@ async function init() {
 
 init().catch(error=>{
   console.error(error);
-  $("loading").textContent = `3D 場景無法啟動：${error.message}`;
+  $("loading").textContent = t("3D 場景無法啟動：{message}",{message:error.message});
 });

@@ -1,5 +1,6 @@
 import * as T from "three";
 import musicUrl from "./- wwchase-115.mp3?url";
+import { t as tr } from "./i18n.js";
 
 const ease = t => t*t*(3-2*t);
 const range = (ms,start,length) => ease(T.MathUtils.clamp((ms-start)/length,0,1));
@@ -468,7 +469,7 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
           flash.getWorldPosition(muzzle);
           dryShot = ms;
         }
-        cue(loaded ? "砰！命中" : `喀！空膛${count>1 ? ` ${fired+1}/${count}` : ""}`,fired);
+        cue(loaded ? tr("砰！命中") : tr("喀！空膛")+(count>1 ? ` ${fired+1}/${count}` : ""),fired);
         fired++;
       }
       const since = ms-burst;

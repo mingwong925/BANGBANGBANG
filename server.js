@@ -6,12 +6,13 @@ import { createDatabase,STARTING_COINS } from "./database.js";
 import { Match } from "./match.js";
 import { catalog,rewards } from "./fashion.js";
 import { sendPasswordResetEmail,sendVerificationEmail } from "./password-reset-email.js";
+import { translate,validLang } from "./i18n.js";
 
 const derive = promisify(scrypt);
 const send = (client,data) => {
   if (client?.connected) client.emit("message",data);
 };
-const error = (client,message) => send(client,{type:"error",message});
+const error = (client,message) => send(client,{type:"error",message:translate(message,client?.lang)});
 const nicknames = ["薄荷汽水","追風仔","橙皮糖","麥田夜貓","黑糖波波","奶茶少冰","鹿仔","小熊餅","阿霧","流星雨","路過的貓","早晨咖啡","小栗子","砂糖","風鈴","木棉","Sunny","Mocha","Kiki","Toby","Seven","Hana","Jasper","Maple"];
 function bot(names) {
   const pool = nicknames.filter(name=>!names.has(name));
@@ -178,7 +179,7 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
       const link = new URL("/",origin);
       link.hash = new URLSearchParams({verify:token}).toString();
       try {
-        await sendVerificationEmail({email,url:link.href,apiKey,from});
+        await sendVerificationEmail({email,url:link.href,apiKey,from,lang:client.lang});
       } catch (err) {
         console.error("Registration verification email failed:",err);
         return error(client,"帳號已建立，但確認信寄送失敗；請稍後重寄確認信");
@@ -268,7 +269,7 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
         const link = new URL("/",origin);
         link.hash = new URLSearchParams({reset:token}).toString();
         try {
-          await sendPasswordResetEmail({email,url:link.href,apiKey,from});
+          await sendPasswordResetEmail({email,url:link.href,apiKey,from,lang:client.lang});
         } catch (err) {
           console.error("Password reset email delivery failed:",err);
         }
@@ -339,7 +340,7 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
         const link = new URL("/",origin);
         link.hash = new URLSearchParams({verify:token}).toString();
         try {
-          await sendVerificationEmail({email,url:link.href,apiKey,from});
+          await sendVerificationEmail({email,url:link.href,apiKey,from,lang:client.lang});
         } catch (err) {
           console.error("Verification email delivery failed:",err);
         }
@@ -385,7 +386,7 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
   }
   function roomChat(client,{text}) {
     const room = client.room;
-    const reject = message=>send(client,{type:"chat-error",message});
+    const reject = message=>send(client,{type:"chat-error",message:translate(message,client.lang)});
     if (!room || !room.clients.includes(client) || !room.game)
       return reject("對局開始後才能聊天");
     if (typeof text!=="string") return reject("聊天訊息格式無效");
@@ -581,12 +582,14 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
     }
   });
   sockets.on("connection",c=>{
+    c.lang = validLang(c.handshake.auth?.lang);
     c.address = c.handshake.address;
     const key = c.handshake.auth?.guest;
     c.guest = `guest:${typeof key==="string" && /^[0-9a-f]{48}$/.test(key) ? key : randomBytes(24).toString("hex")}`;
     c.on("disconnect",()=>leave(c));
     c.on("error",err=>console.error("Game socket:",err.message));
     c.on("message",async msg=>{
+      if (msg && typeof msg.lang==="string") c.lang = validLang(msg.lang);
       if (!msg || typeof msg.type!=="string") return error(c,"訊息格式錯誤");
       try { await receive(c,msg); }
       catch (err) { console.error(err); error(c,"伺服器處理失敗"); }

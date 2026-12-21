@@ -11,7 +11,7 @@
   </style>
 </head>
 <body>
-  <main>
+  <main id="zh">
     <h1>BANG! BANG! BANG! 隱私權政策</h1>
     <p>生效日期：2026 年 12 月 19 日</p>
     <p>本政策說明 BANG! BANG! BANG!（以下稱「本遊戲」）如何處理用戶資料。</p>
@@ -34,5 +34,50 @@
     <p>本政策可能因遊戲功能或法律要求而更新；更新內容會發布於本頁。</p>
     <p><a href="/">返回遊戲</a></p>
   </main>
+
+  <main id="en" hidden>
+    <h1>BANG! BANG! BANG! Privacy Policy</h1>
+    <p>Effective date: December 19, 2026</p>
+    <p>This policy explains how BANG! BANG! BANG! ("the game") handles user data.</p>
+    <h2>Data we collect and store</h2>
+    <ul>
+      <li>When you log in with Google, the server receives your verified Google account email and account identifier to log you in and link your game account. The game does not read your Gmail messages, contacts, or Drive files.</li>
+      <li>Account data includes your login name (if any), game nickname, encrypted password verification data, records, game coins, purchased outfits, and your current outfit.</li>
+      <li>Guest mode stores a guest identifier and records in your browser; guest coins and outfits are stored on the game server.</li>
+    </ul>
+    <h2>How data is used, and service providers</h2>
+    <p>Data is used only to provide account log-in, sync game progress, and store game data. Account and game data are stored by the game's database service; the website and game server are provided by hosting services. Google is used only for identity verification. If account confirmation or password reset is enabled, email is sent by an email service provider.</p>
+    <p>The game does not sell user data and will not ask for permission to read Gmail.</p>
+    <h2>Retention and contact</h2>
+    <p>Account data is kept while the account is in use. Guest data is kept until the guest identifier is no longer used or server data is cleaned up. For questions about your data, contact the user support email shown on the log-in consent screen.</p>
+    <h2>Policy updates</h2>
+    <p>This policy may be updated as the game or legal requirements change; updates will be posted on this page.</p>
+    <p><a href="/">Back to the game</a></p>
+  </main>
+  <main id="ja" hidden>
+    <h1>BANG! BANG! BANG! プライバシーポリシー</h1>
+    <p>発効日：2026年12月19日</p>
+    <p>本ポリシーは、BANG! BANG! BANG!（以下「本ゲーム」）がユーザーデータをどのように取り扱うかを説明します。</p>
+    <h2>収集・保存するデータ</h2>
+    <ul>
+      <li>Googleでログインすると、サーバーは認証済みのGoogleアカウントのメールアドレスとアカウント識別子を受け取り、ログインとゲームアカウントの連携に使用します。本ゲームがGmailのメール、連絡先、ドライブの内容を読むことはありません。</li>
+      <li>アカウントデータには、ログイン名（ある場合）、ゲームのニックネーム、暗号化されたパスワード照合データ、戦績、ゲームコイン、購入した衣装、現在の衣装が含まれます。</li>
+      <li>ゲストモードでは、ブラウザにゲスト識別子と戦績を保存します。ゲストのコインと衣装はゲームサーバーに保存されます。</li>
+    </ul>
+    <h2>データの用途とサービス提供者</h2>
+    <p>データは、アカウントログインの提供、ゲーム進行の同期、ゲームデータの保存にのみ使用します。アカウントとゲームデータは本ゲームのデータベースサービスに保存され、ウェブサイトとゲームサーバーはホスティングサービスが提供します。Googleは本人確認にのみ使用します。アカウント確認やパスワード再設定が有効な場合、メールはメールサービス提供者から送信されます。</p>
+    <p>本ゲームはユーザーデータを販売せず、Gmailの読み取り権限を求めることもありません。</p>
+    <h2>保存期間と連絡先</h2>
+    <p>アカウントデータはアカウント利用期間中保持されます。ゲストデータは、ゲスト識別子が使われなくなるか、サーバーデータが整理されるまで保持されます。データに関する質問は、ログイン同意画面に表示されるユーザーサポート用メールアドレスへご連絡ください。</p>
+    <h2>ポリシーの更新</h2>
+    <p>本ポリシーは、ゲーム機能や法的要件の変更に応じて更新されることがあります。更新内容はこのページに掲載します。</p>
+    <p><a href="/">ゲームに戻る</a></p>
+  </main>
+  <script>
+    const lang = ["en","ja"].includes(localStorage.getItem("lang")) ? localStorage.getItem("lang") : "zh";
+    for (const id of ["zh","en","ja"]) document.getElementById(id).hidden = id!==lang;
+    document.documentElement.lang = lang==="zh" ? "zh-Hant" : lang;
+    document.title = {zh:"隱私權政策｜BANG! BANG! BANG!",en:"Privacy Policy｜BANG! BANG! BANG!",ja:"プライバシーポリシー｜BANG! BANG! BANG!"}[lang];
+  </script>
 </body>
 </html>
