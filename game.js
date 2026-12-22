@@ -13,6 +13,7 @@ const CARD_INFO = {
   rapid: { name: "連射", ink: "#a12660", description: "本回合增加一槍，最多三槍" },
   reverse: { name: "反轉", ink: "#2857a0", description: "反轉順序並立即結束自己的回合；剩兩人時跳過自己" },
   reroll: { name: "重置", ink: "#754195", description: "重置指針並重新放置子彈" },
+  shuffle: { name: "洗牌", ink: "#6b4b2a", description: "混合所有存活玩家的手牌，再按原手牌數重新分配" },
   steal: { name: "偷牌", ink: "#203251", description: "隨機拿走一名玩家的一張手牌，可立即使用" }
 };
 for (const [icon,info] of Object.entries(CARD_INFO)) info.icon = icon;
@@ -158,11 +159,18 @@ async function init() {
   const discard = ()=>state.current===0 && state.phase==="discard";
   const choices = card=>[1,2].filter(i=>state.players[i].alive &&
     (card!=="steal" || state.players[i].hand.length));
+  let logStep = 0;
   function log(message) {
     const item = document.createElement("li");
-    item.textContent = message;
-    $("log").prepend(item);
-    if ($("log").children.length>18) $("log").lastChild.remove();
+    item.value = ++logStep;
+    const number = document.createElement("span");
+    number.className = "log-number";
+    number.setAttribute("aria-hidden","true");
+    number.textContent = `${item.value}.`;
+    const text = document.createElement("span");
+    text.textContent = message;
+    item.append(number,text);
+    $("log").append(item);
   }
   function failure(message) {
     clearInterval(timer);
@@ -185,6 +193,7 @@ async function init() {
     document.body.className = $("gentle").checked ? "gentle" : "";
     scene.reset();
     $("log").replaceChildren();
+    logStep = 0;
   }
   function exit(replay) {
     const returnToLobby = replay && !randomMatch;
@@ -373,6 +382,7 @@ async function init() {
     if (kind==="deal") scene.dress(state.players);
     const cue = {
       deal:t("發牌"),draw:t("{name} 抽牌",{name:who}),load:t("裝入一發"),reroll:t("重置彈巢"),peek:t("{name} 透視",{name:who}),
+      shuffle:t("{name} 使用洗牌",{name:who}),
       play:t("{name} 使用 {card}",{name:who,card:localizedCardInfo(card)?.name}),
       discard:t("{name}棄牌 · 不觸發效果",{name:who}),
       steal:kind==="steal" ? t("{name} 從 {target} 偷牌",{name:who,target:name(target)}) : "",
@@ -384,6 +394,7 @@ async function init() {
       case "deal": case "draw": return scene.draw(actor,kind==="deal");
       case "steal": return scene.draw(actor,false,target);
       case "play": case "discard": return scene.play(actor,index,localizedCardInfo(card));
+      case "shuffle": return scene.shuffle();
       case "shoot": return shoot(msg,target);
       case "peek":
         if (actor!==0) return;
@@ -432,6 +443,8 @@ async function init() {
       return;
     }
     if (!playing) return;
+    // Restore temporary meshes before applying the newer hand and player state.
+    scene.skipAnimation();
     clearInterval(timer);
     preview.close();
     seq = msg.seq;
@@ -441,7 +454,7 @@ async function init() {
     state.current = local(state.current);
     if (msg.type==="frame") {
       await animate(msg);
-      if (epoch===version) send({type:"ready",seq:msg.seq});
+      if (epoch===version && seq===msg.seq) send({type:"ready",seq:msg.seq});
       return;
     }
     if (state.phase==="ended") {

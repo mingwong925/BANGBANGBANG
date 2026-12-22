@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 
-const counts = {skip:4,peek:5,aim:4,draw:3,rapid:4,reverse:6,reroll:3,steal:4};
-const priority = {skip:7,draw:6,reroll:5,aim:5,steal:4,peek:3,reverse:2,rapid:1};
+const counts = {skip:6,peek:2,aim:2,draw:4,rapid:4,reverse:6,reroll:6,steal:4,shuffle:4};
+const priority = {skip:7,draw:6,reroll:5,aim:5,steal:4,shuffle:4,peek:3,reverse:2,rapid:1};
 
 export class Match {
   constructor(seats) {
@@ -48,6 +48,21 @@ export class Match {
     this.bullet = randomInt(6);
     for (const p of this.players) p.knows = false;
     this.emit(kind);
+  }
+
+  shuffleHands() {
+    const players = this.players.filter(player=>player.alive);
+    const sizes = players.map(player=>player.hand.length);
+    const cards = players.flatMap(player=>player.hand);
+    for (let i=cards.length-1;i>0;i--) {
+      const j = randomInt(i+1);
+      [cards[i],cards[j]] = [cards[j],cards[i]];
+    }
+    let offset = 0;
+    players.forEach((player,i)=>{
+      player.hand = cards.slice(offset,offset+sizes[i]);
+      offset += sizes[i];
+    });
   }
 
   finish() {
@@ -131,6 +146,10 @@ export class Match {
         break;
       case "rapid": this.shots++; break;
       case "reroll": this.resetCylinder("reroll"); break;
+      case "shuffle":
+        this.shuffleHands();
+        this.emit("shuffle");
+        break;
       case "aim": case "steal":
         this.targeting = card;
         this.phase = "target";
@@ -158,8 +177,8 @@ export class Match {
     const risk = this.actor.knows ? (this.bullet-this.chamber+6)%6<this.shots :
       this.chamber+this.shots >= [6,4,3][level];
     if (level===0 && randomInt(3)===0) return {action:"shoot"};
-    const choices = risk ? (level===2 ? ["aim","draw","reverse","skip","reroll","steal"] :
-      ["skip","draw","aim","reverse","reroll","steal"]) : ["steal"];
+    const choices = risk ? (level===2 ? ["aim","draw","reverse","skip","reroll","steal","shuffle"] :
+      ["skip","draw","aim","reverse","reroll","steal","shuffle"]) : ["steal","shuffle"];
     for (const type of choices) {
       const index = hand.indexOf(type);
       const [target] = this.targets(type);

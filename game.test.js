@@ -6,8 +6,15 @@ import { io } from "socket.io-client";
 import { attachGame } from "./server.js";
 import { Match } from "./match.js";
 import { catalog } from "./fashion.js";
+import { frameDuration } from "./animation-timing.js";
 
 const seats = ["A","B","C"].map(name=>({name}));
+
+test("played card stays centered before returning to the hand",()=>{
+  const state = {players:[{alive:true,hand:["play"]}],current:0};
+  assert.equal(frameDuration({kind:"play",state}),1205);
+  assert.equal(frameDuration({kind:"discard",state}),1205);
+});
 
 test("only the viewer sees their cards and peek, until a reroll",()=>{
   const game = new Match(seats);
@@ -19,6 +26,35 @@ test("only the viewer sees their cards and peek, until a reroll",()=>{
   assert.ok(game.act({action:"play",index:0}));
   assert.equal(game.view(0).bullet,null);
   assert.equal(game.shots,3);
+});
+
+test("updated deck counts and shuffle redistributes living hands without changing hand sizes",()=>{
+  const game = new Match(seats);
+  const cards = [...game.deck,...game.players.flatMap(player=>player.hand)].sort();
+  assert.equal(cards.length,38);
+  assert.deepEqual(Object.fromEntries([...new Set(cards)].map(card=>[
+    card,cards.filter(item=>item===card).length
+  ])),{
+    aim:2,draw:4,peek:2,rapid:4,reroll:6,reverse:6,shuffle:4,skip:6,steal:4
+  });
+
+  game.players[0].hand = ["shuffle","peek"];
+  game.players[1].hand = ["aim","skip","draw"];
+  game.players[2].hand = ["reroll"];
+  const handSizes = game.players.map(player=>player.hand.length);
+  const remaining = game.players.flatMap(player=>player.hand).filter(card=>card!=="shuffle").sort();
+  assert.ok(game.act({action:"play",index:0}));
+  assert.deepEqual(game.players.map(player=>player.hand.length),handSizes.map((size,i)=>size-(i===0?1:0)));
+  assert.deepEqual(game.players.flatMap(player=>player.hand).sort(),remaining);
+  assert.equal(game.frames.at(-1)[0].kind,"shuffle");
+  assert.equal(game.phase,"action");
+});
+
+test("played cards are absent from the resumed hand state",()=>{
+  const game = new Match(seats);
+  game.actor.hand = ["peek","skip"];
+  assert.ok(game.act({action:"play",index:0}));
+  assert.deepEqual(game.view(0).players[0].hand,["skip"]);
 });
 
 test("stack survives reversal, hit stops shots and deals with elimination",()=>{
@@ -195,6 +231,12 @@ test("random matchmaking starts early, cancels and fills seats with dressed oppo
     const frames = await Promise.all(games);
     assert.ok(Date.now()-first<5000);
     for (const frame of frames) assert.deepEqual(frame.state.players.map(p=>p.name).sort(),["A","B","C"]);
+    const load = wait(clients[0],"frame");
+    const dealtAt = Date.now();
+    clients.slice(0,2).forEach((client,i)=>client.send({type:"ready",seq:frames[i].seq}));
+    assert.equal((await load).kind,"load");
+    const elapsed = Date.now()-dealtAt;
+    assert.ok(elapsed>=950 && elapsed<2000,`Stalled player held the deal for ${elapsed} ms`);
     clients.forEach(c=>c.send({type:"leave"}));
     const [a,b] = clients;
     const queued = wait(a,"queue");

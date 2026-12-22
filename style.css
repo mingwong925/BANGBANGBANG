@@ -57,7 +57,9 @@ dialog {width:min(90vw,380px);padding:1.5em;text-align:center;border-radius:1.5e
 dialog::backdrop {background:#180f1c88;backdrop-filter:blur(4px)}
 dialog h2 {margin:.25em;color:#ffd489}
 .close {float:right;padding:.25em .6em}
-#log {text-align:left;font-size:.9em;max-height:40vh;overflow:auto;padding-left:1.6em;user-select:text}
+#log {text-align:left;font-size:.9em;max-height:40vh;overflow:auto;padding-inline-start:0;list-style:none;user-select:text}
+#log li {display:grid;grid-template-columns:2.4em minmax(0,1fr);align-items:start}
+#log .log-number {text-align:right;padding-inline-end:.45em;font-variant-numeric:tabular-nums}
 li {margin:.7em 0}
 #details-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:.5em}
 #preview {width:min(78vw,300px);background:#fff1d3;color:#452729;border:5px double #b77d46}

@@ -2,7 +2,7 @@ import * as T from "three";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { catalog } from "./fashion.js";
 
-const scale = 2.58;
+const DEALER_SCALE = 2.58;
 const vec = (x,y,z) => new T.Vector3(x,y,z);
 const world = bone => bone.getWorldPosition(new T.Vector3());
 const orientation = bone => bone.getWorldQuaternion(new T.Quaternion());
@@ -65,7 +65,7 @@ function addMitts(chains,root,camera) {
 function accessories(skin,head,chest) {
   function mount(bone) {
     const group = new T.Group();
-    group.scale.setScalar(1/scale);
+    group.scale.setScalar(1/DEALER_SCALE);
     bone.add(group);
     return group;
   }
@@ -146,7 +146,7 @@ function accessories(skin,head,chest) {
       #endif
       ${shader.vertexShader}`.replace(
       "#include <begin_vertex>",`#include <begin_vertex>
-      fabricPos = vec4(position * ${scale} + vec3(0.,.31,0.), skinIndex.x == ${headIndex}.0 ? skinWeight.x : 0.);`);
+      fabricPos = vec4(position * ${DEALER_SCALE} + vec3(0.,.31,0.), skinIndex.x == ${headIndex}.0 ? skinWeight.x : 0.);`);
     shader.fragmentShader = `varying vec4 fabricPos;\nuniform vec3 shirtInk;\nuniform bool striped;\nuniform float shirtGray;\n${shader.fragmentShader}`.replace(
       "#include <color_fragment>",`#include <color_fragment>
       float x = abs(fabricPos.x), y = fabricPos.y;
@@ -194,7 +194,7 @@ export function createDealer(template,hat,camera) {
   const model = clone(template);
   const root = new T.Group();
   root.add(model);
-  model.scale.setScalar(scale);
+  model.scale.setScalar(DEALER_SCALE);
   model.position.y = .31;
   const skin = model.getObjectByProperty("isSkinnedMesh",true);
   skin.frustumCulled = false;
@@ -206,8 +206,8 @@ export function createDealer(template,hat,camera) {
     root.quaternion.copy(hat.quaternion);
     head.add(hat);
     hat.rotation.set(0,0,0);
-    hat.scale.setScalar(1.07/scale);
-    hat.position.set(0,-.56-(.245+.10)/scale,0);
+    hat.scale.setScalar(1.07/DEALER_SCALE);
+    hat.position.set(0,-.56-(.245+.10)/DEALER_SCALE,0);
   } else {
     skin.visible = false;
     root.rotation.y = Math.PI;
@@ -217,7 +217,7 @@ export function createDealer(template,hat,camera) {
     const suffix = side>0 ? ".L" : ".R";
     const upper = joint(bone("upper_arm"+suffix)), lower = joint(bone("forearm"+suffix));
     const hand = bone("hand"+suffix);
-    return {root,side,upper,lower,hand,a:lower.bone.position.length()*scale,b:hand.position.length()*scale,
+    return {root,side,upper,lower,hand,a:lower.bone.position.length()*DEALER_SCALE,b:hand.position.length()*DEALER_SCALE,
       thigh:joint(bone("thigh"+suffix)),shin:joint(bone("shin"+suffix))};
   });
   if (!hat) addMitts(chains,root,camera);
@@ -248,12 +248,23 @@ export function createDealer(template,hat,camera) {
     return {raise:idle.raise+.014*idle.breath,fan:idle.fan};
   }
 
+  function handTarget(side,grip,reach,weight,raise) {
+    const rest = root.localToWorld(vec(side*(.32+.075*idle.fan*weight),1.62+raise,.97));
+    if (!grip) return rest;
+    const goal = grip.clone().add(vec(side*.168,side*.03,-.035).applyQuaternion(root.quaternion));
+    goal.y = Math.max(goal.y,1.56);
+    if (!hat) return goal;
+    rest.lerp(goal,reach);
+    rest.y += .14*Math.sin(reach*Math.PI);
+    return rest;
+  }
+
   function pose(stand=0,bend=0,grip=null,reach=0,leanBack=0) {
     hips.position.copy(hipRest);
     const weight = 1-Math.max(stand,reach);
     const raise = weight*(idle.raise+.014*idle.breath);
     if (hat) {
-      hips.position.add(vec(0,.2*stand-.08*bend+.019*idle.breath*weight,.065*bend).divideScalar(scale));
+      hips.position.add(vec(0,.2*stand-.08*bend+.019*idle.breath*weight).divideScalar(DEALER_SCALE));
       spine.rotation.set(.37*bend,0,idle.sway*weight);
       chest.rotation.x = .13*bend;
       head.rotation.set(-.28*bend-.065*stand-.29*leanBack+idle.nod*weight,
@@ -262,16 +273,7 @@ export function createDealer(template,hat,camera) {
       root.position.copy(grip).add(vec(0,-2.18,-.55).applyQuaternion(root.quaternion));
       root.position.y = Math.max(root.position.y,.11);
     }
-    const goals = chains.map(({side}) => {
-      const rest = root.localToWorld(vec(side*(.32+.075*idle.fan*weight),1.62+raise,.97));
-      if (!grip) return rest;
-      const goal = grip.clone().add(vec(side*.168,side*.03,-.035).applyQuaternion(root.quaternion));
-      goal.y = Math.max(goal.y,1.56);
-      if (!hat) return goal;
-      rest.lerp(goal,reach);
-      rest.y += .14*Math.sin(reach*Math.PI);
-      return rest;
-    });
+    const goals = chains.map(({side})=>handTarget(side,grip,reach,weight,raise));
     for (const [i,chain] of chains.entries()) {
       reachHand(chain,goals[i]);
       chain.updateSleeve?.();
@@ -281,6 +283,15 @@ export function createDealer(template,hat,camera) {
         pointBone(chain.shin,vec(0,-1,.04).applyQuaternion(root.quaternion));
       }
     }
+  }
+  function gesture(side,target,amount=1) {
+    const chain = chains.find(item=>item.side===side);
+    if (!chain) return;
+    amount = T.MathUtils.clamp(amount,0,1);
+    if (amount<.001) return;
+    const current = world(chain.hand);
+    reachHand(chain,current.lerp(target,amount));
+    chain.updateSleeve?.();
   }
   function release() {
     const wrists = chains.map(({hand}) => root.worldToLocal(world(hand)));
@@ -337,5 +348,11 @@ export function createDealer(template,hat,camera) {
       pointBone(lower,vec(side*.06,-1,.73+.12*Math.sin(t*1.34+side)).applyQuaternion(facing));
     }
   }
-  return {root,pose,rest,release,cheer,stand,wear,setGray};
+  function lookAt(target) {
+    const local = target.clone().sub(world(head)).normalize()
+      .applyQuaternion(orientation(root).invert());
+    head.rotation.y = T.MathUtils.clamp(Math.atan2(local.x,local.z),-.62,.62);
+    head.rotation.x = T.MathUtils.clamp(-Math.asin(T.MathUtils.clamp(local.y,-1,1)),-.45,.45);
+  }
+  return {root,pose,rest,release,cheer,stand,gesture,lookAt,wear,setGray};
 }

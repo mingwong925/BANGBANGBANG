@@ -577,12 +577,52 @@ export async function createScene(onAssetLoaded) {
   const ray = new T.Raycaster();
   const motion = effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,deck,cardFace});
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  function animateHome(time) {
+    const seconds = time*.001;
+    const cycle = seconds%20;
+    const reduced = gentle || reducedMotion.matches;
+    const fade = (start,end)=>T.MathUtils.smoothstep(cycle,start,end);
+    const rightLift = reduced ? 0 : fade(2,2.7)*(1-fade(4.1,4.9));
+    const wave = reduced ? 0 : fade(6.4,7.1)*(1-fade(8.3,9));
+    const glanceLeft = reduced ? 0 : fade(10,10.6)*(1-fade(11.4,12));
+    const glanceRight = reduced ? 0 : fade(12.4,13)*(1-fade(14,14.6));
+    const stretch = reduced ? 0 : fade(16,16.7)*(1-fade(17.5,18.2));
+    champion.stand(reduced ? 0 : seconds);
+    const sway = reduced ? 0 : Math.sin(seconds*.58);
+    champion.root.position.x = .018*sway;
+    champion.root.position.y = -.01+(reduced ? 0 : .012*Math.sin(seconds*1.3));
+    champion.root.rotation.y = .025*sway;
+    champion.root.rotation.x = reduced ? 0 : .008*Math.sin(seconds*.83);
+    champion.root.rotation.z = reduced ? 0 : .006*Math.sin(seconds*.47);
+    champion.root.updateMatrixWorld(true);
+    const point = (x,y,z)=>champion.root.localToWorld(new T.Vector3(x,y,z));
+    const rightLiftTarget = point(-.8,1.92,.88);
+    const waveTarget = point(.96,2.08,.18);
+    waveTarget.x += wave*.14*Math.sin(seconds*11);
+    champion.gesture(-1,rightLiftTarget,rightLift);
+    champion.gesture(1,waveTarget,wave);
+    champion.gesture(-1,point(-.82,1.86,.9),stretch*.45);
+    champion.gesture(1,point(.82,1.86,.9),stretch*.45);
+    const cameraPoint = west.camera.getWorldPosition(new T.Vector3());
+    const lookTarget = cameraPoint
+      .lerp(point(-1.8,2.35,.2),glanceLeft)
+      .lerp(point(1.8,2.35,.2),glanceRight)
+      .lerp(rightLiftTarget,rightLift*.25);
+    champion.lookAt(lookTarget);
+    champion.root.updateMatrixWorld(true);
+  }
   let current = 0, previousTime = performance.now();
   renderer.setAnimationLoop(time => {
     const dt = T.MathUtils.clamp((time-previousTime)/1000,0,.1);
     previousTime = time;
     if (atHome) {
-      champion.stand(gentle || reducedMotion.matches ? 0 : time*.001);
+      if (shopping) {
+        champion.root.position.x = 0;
+        champion.root.position.y = -.01;
+        champion.root.rotation.x = 0;
+        champion.root.rotation.z = 0;
+        champion.stand(gentle || reducedMotion.matches ? 0 : time*.001);
+      } else animateHome(time);
       renderer.render(west.scene,west.camera);
       return;
     }
@@ -683,7 +723,9 @@ export async function createScene(onAssetLoaded) {
     },
     update(seats, handData,activeSeat) {
       current = activeSeat;
+      pov.root.userData.out = !seats[0].alive;
       actors.forEach(({root,cards},i) => {
+        if (!seats[i+1].alive && !root.userData.out) root.userData.hitAt = -Infinity;
         root.userData.out = !seats[i+1].alive;
         const count = root.userData.out ? 0 : Math.min(cards.length,seats[i+1].hand.length);
         cards.forEach((card,j) => {
@@ -701,6 +743,7 @@ export async function createScene(onAssetLoaded) {
           cards.push(card);
           camera.add(card);
         }
+        cards[i].visible = true;
         cards[i].material = faceTexture(info);
       });
       layout();

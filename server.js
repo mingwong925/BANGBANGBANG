@@ -4,6 +4,7 @@ import { OAuth2Client } from "google-auth-library";
 import { promisify } from "node:util";
 import { createDatabase,STARTING_COINS } from "./database.js";
 import { Match } from "./match.js";
+import { frameDuration } from "./animation-timing.js";
 import { catalog,rewards } from "./fashion.js";
 import { sendPasswordResetEmail,sendVerificationEmail } from "./password-reset-email.js";
 
@@ -409,7 +410,8 @@ export async function attachGame(server,filename,{googleAuth:authOverride}={}) {
     if (frame) {
       room.waiting = new Set(room.clients.filter(Boolean));
       room.clients.forEach((c,i)=>send(c,{type:"frame",seq,...frame[i]}));
-      room.timer = setTimeout(()=>advance(room),frame[0].kind==="shoot" ? 10000 : 4200);
+      // Allow a little network jitter, but never wait for a stalled renderer.
+      room.timer = setTimeout(()=>advance(room),frameDuration(frame[0])+100);
       return;
     }
     if (game.phase==="ended") {

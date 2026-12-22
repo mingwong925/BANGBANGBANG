@@ -1,4 +1,5 @@
 import * as T from "three";
+import { drawDuration, playDuration, shuffleTiming, spinTiming, shotTiming } from "./animation-timing.js";
 import musicUrl from "./- wwchase-115.mp3?url";
 
 const ease = t => t*t*(3-2*t);
@@ -108,6 +109,7 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
   const audio = audioEffects();
   let active;
   function run(duration,frame,cleanup) {
+    if (active) active.finish(true);
     return new Promise((resolve,reject) => {
       active = {
         last: performance.now(),
@@ -160,7 +162,7 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
       card.visible = false;
       return {card,fly,end:inView(card),started:false,face:cards.includes(card)};
     });
-    return run(480+(flights.length-1)*102,ms => {
+    return run(drawDuration(flights.length),ms => {
       flights.forEach((flight,i) => {
         const {fly,end} = flight;
         const t = range(ms,i*102,480);
@@ -199,7 +201,7 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
     const flat = camera.quaternion.clone().invert().multiply(
       new T.Quaternion().setFromEuler(new T.Euler(-Math.PI/2,0,.15)));
     const size = Math.min(.31,.46*camera.aspect)*Math.tan(T.MathUtils.degToRad(camera.fov/2))*2;
-    const duration = info ? 945 : 720;
+    const duration = playDuration(!!info);
     halo.visible = true;
     if (info) halo.material.color.set(info.ink).lerp(new T.Color(0xffcf6e),.72);
     else halo.material.color.set(0xff5522);
@@ -225,9 +227,69 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
       fly.scale.setScalar(T.MathUtils.lerp(
         T.MathUtils.lerp(id ? .35 : start.size,size,up),.42,down)*scale*(1-range(ms,duration-105,105)));
     },() => {
-      source.visible = true;
       halo.visible = false;
       camera.remove(fly);
+    });
+  }
+
+  function shuffle() {
+    const hands = [handOf(0),...actors.map(actor=>actor.cards.filter(card=>card.visible))];
+    const sources = [];
+    for (let i=0;i<Math.max(...hands.map(hand=>hand.length));i++)
+      hands.forEach(hand=>{ if (hand[i]) sources.push(hand[i]); });
+    const locked = actors.filter(actor=>actor.cards.some(card=>card.visible))
+      .map(actor=>({actor,shooting:actor.shooting}));
+    locked.forEach(({actor})=>{ actor.shooting = true; });
+    const moving = sources.map((source,index)=>{
+      const start = inView(source);
+      const visible = source.visible;
+      const fly = deck.clone(true);
+      camera.add(fly);
+      fly.position.copy(start.center);
+      fly.quaternion.copy(start.rotation);
+      fly.scale.setScalar(start.size*(source.parent===camera ? 1/.41 : 1));
+      source.visible = false;
+      return {
+        source,visible,fly,index,start:start.center.clone(),homeRotation:start.rotation.clone(),
+        center:vec((index-(sources.length-1)/2)*.026,0,-1.3-index*.002),
+        phase:index*Math.PI*2/Math.max(1,sources.length)
+      };
+    });
+    if (!moving.length) return Promise.resolve();
+    const reducedMotion = document.body.classList.contains("gentle") ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const {pause,gatherDuration,dealStart,dealGap,dealDuration,duration} = shuffleTiming(moving.length,reducedMotion);
+    const centerRotation = new T.Quaternion();
+    audio.paper();
+    return run(duration,ms => {
+      const elapsed = ms-pause;
+      if (elapsed<0) return;
+      moving.forEach(({fly,start,homeRotation,center,phase,index})=>{
+        const gathering = range(elapsed,0,gatherDuration);
+        const cardDealStarts = dealStart+index*dealGap;
+        if (elapsed<gatherDuration) {
+          fly.position.lerpVectors(start,center,gathering);
+          fly.quaternion.slerpQuaternions(homeRotation,centerRotation,gathering);
+        } else if (elapsed<cardDealStarts) {
+          const spin = (elapsed-gatherDuration)*.024+phase;
+          fly.position.copy(center);
+          fly.position.x += Math.sin(spin)*.018;
+          fly.position.y += Math.cos(spin)*.018;
+          fly.quaternion.copy(centerRotation)
+            .multiply(new T.Quaternion().setFromAxisAngle(vec(0,0,1),Math.sin(spin)*.18));
+        } else {
+          const dealing = range(elapsed,cardDealStarts,dealDuration);
+          fly.position.lerpVectors(center,start,dealing);
+          fly.quaternion.slerpQuaternions(centerRotation,homeRotation,dealing);
+        }
+      });
+    },cancelled=>{
+      moving.forEach(({source,visible,fly})=>{
+        source.visible = visible;
+        camera.remove(fly);
+      });
+      locked.forEach(({actor,shooting})=>{ actor.shooting = shooting; });
+      if (!cancelled) audio.drop();
     });
   }
 
@@ -323,9 +385,7 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
     const opening = mode==="load";
     const peek = mode==="peek";
     const reroll = mode==="reroll";
-    const closeAt = 1030;
-    const start = reroll ? 440 : closeAt+360;
-    const duration = peek ? 2095 : start+1450;
+    const {closeAt,start,duration} = spinTiming(mode);
     const stop = slotAngle(current,loaded);
     let inserted = false, started = false, tooth = -1;
     return run(duration,ms => {
@@ -390,11 +450,7 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
     const lateral = right.clone().cross(up).normalize();
     const orientation = new T.Quaternion().setFromRotationMatrix(
       new T.Matrix4().makeBasis(right,lateral.clone().cross(right),lateral));
-    const delay = actor ? 620 : 490;
-    const firstShot = 1080;
-    const shotInterval = 650;
-    const lastShot = firstShot+shotInterval*(count-1);
-    const returnAt = lastShot+500+(hit ? 240 : 0);
+    const {delay,firstShot,shotInterval,lastShot,returnAt,end} = shotTiming(actor!==0,count,hit,self);
     const reduceMotion = document.body.classList.contains("gentle") || matchMedia("(prefers-reduced-motion: reduce)").matches;
     let fired = 0;
     let aiming = false, returning = false, picked = false;
@@ -405,7 +461,6 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
     }));
     const fatalSelf = self && hit;
     if (seat) seat.shooting = true;
-    const end = fatalSelf ? delay+lastShot+960 : delay*2+returnAt+810;
     return run(end,elapsed => {
       const ms = elapsed-delay;
       audio.threat(target===0 && ms>=450 && ms<lastShot);
@@ -551,7 +606,8 @@ export function effects({scene,camera,gun,shade,contact,actors,pov,cards,hands,d
     });
   }
   return {
-    tick,shoot,spin,alignCylinder,draw,play,toggleSound:audio.toggle,setMusic:audio.setMusic,setVolume:audio.setVolume,
+    tick,shoot,spin,alignCylinder,draw,play,shuffle,toggleSound:audio.toggle,setMusic:audio.setMusic,setVolume:audio.setVolume,
+    skipAnimation() { active?.finish(true); },
     reset() {
       active?.finish(true);
       pov.root.userData.out = false;

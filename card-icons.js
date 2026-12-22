@@ -88,6 +88,10 @@ export function drawCardIcon(target,icon,ink) {
       shape("M5 39Q27 34 50 44Q73 34 95 39L88 67Q83 92 58 80L50 73L42 80Q17 92 12 67Z",ink);
       shape("M19 52Q37 53 43 65Q24 73 19 52ZM81 52Q63 53 57 65Q76 73 81 52Z",cut,0);
       break;
+    case "shuffle":
+      shape("M13 30H30Q42 30 50 50T70 70H87M77 60L87 70L77 80",null,6);
+      shape("M13 70H30Q42 70 50 50T70 30H87M77 20L87 30L77 40",null,6);
+      break;
     default:
       throw new Error(`Unknown card icon: ${icon}`);
   }
